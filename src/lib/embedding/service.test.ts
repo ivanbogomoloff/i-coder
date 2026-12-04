@@ -396,7 +396,9 @@ describe('embedding service: indexing off by default', () => {
     await settle();
 
     expect(emitToast).toHaveBeenCalledTimes(1);
-    expect(vi.mocked(emitToast).mock.calls[0][0]).toBe('Рекомендуем включить эмбеддинг индексацию проекта для ИИ');
+    expect(vi.mocked(emitToast).mock.calls[0][0]).toBe(
+      'Turn on embedding indexing so the AI can search this project',
+    );
     expect(saveEmbeddingNoticeSeen).toHaveBeenCalledWith(PROJECT);
     expect(enqueueIndex).not.toHaveBeenCalled();
   });
@@ -515,7 +517,7 @@ describe('embedding service: balance pause and resume', () => {
 
     expect(get(embeddingQueueCountStore)).toBe(1);
     expect(get(embeddingBlockedReasonStore)).toBe(
-      'Недостаточно токенов на балансе Lite. Индексация не может быть продолжена, пока не пополните баланс.',
+      'Not enough tokens on the Lite balance. Indexing cannot continue until you top up the balance.',
     );
   });
 
@@ -784,7 +786,9 @@ describe('embedding service: semantic project search', () => {
     models.set([]);
     resetPrefs({ embeddingModelId: null, rerankerModelId: null });
 
-    await expect(searchCodeIndexHits('платежи')).rejects.toThrow('Нет модели для embedding');
+    await expect(searchCodeIndexHits('платежи')).rejects.toThrow(
+      'No embedding model. Pick a model in the project settings, or enable the embedding checkbox on your BYOK model.',
+    );
     expect(embedQueryRemote).not.toHaveBeenCalled();
   });
 

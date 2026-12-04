@@ -62,7 +62,7 @@ describe('previewErrorEventFromMessage', () => {
     expect(long?.type === 'error' && long.error.message.length).toBe(PREVIEW_ERROR_MESSAGE_LIMIT);
     expect(previewErrorEventFromMessage(message({ message: '   ', lineno: 3 }))).toMatchObject({
       type: 'error',
-      error: { message: 'Ошибка' },
+      error: { message: 'Error' },
     });
   });
 
@@ -82,7 +82,7 @@ describe('previewErrorEventFromMessage', () => {
       type: 'error',
       error: {
         kind: 'resource',
-        message: 'Не удалось загрузить js/missing.js',
+        message: "Couldn't load js/missing.js",
         path: 'js/missing.js',
         lineno: 0,
         colno: 0,

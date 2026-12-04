@@ -77,7 +77,7 @@ describe('model form tab badges', () => {
           replyLanguage: 'en',
         }),
       ),
-    ).toBe(9);
+    ).toBe(8);
     expect(
       capabilitiesBadgeCount(
         model({
@@ -88,7 +88,7 @@ describe('model form tab badges', () => {
           fileEditMode: 'search-replace',
         }),
       ),
-    ).toBe(0);
+    ).toBe(1);
   });
 
   it('counts proxy, headers and payload on the network tab', () => {

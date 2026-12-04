@@ -163,7 +163,7 @@ describe('database client session mode', () => {
 describe('sessionTitle', () => {
   it('uses the session number until a user message is sent', () => {
     const session = { n: 2, messages: [] } as Pick<ChatSession, 'n' | 'messages'>;
-    expect(sessionTitle(session)).toBe('Чат 2');
+    expect(sessionTitle(session)).toBe('Chat 2');
   });
 
   it('uses the first four words of the first user message', () => {
@@ -173,7 +173,7 @@ describe('sessionTitle', () => {
 
   it('prefers a custom tab title', () => {
     expect(sessionTitle({ n: 2, title: '  Черновик  ', messages: [user('другой текст')] })).toBe('Черновик');
-    expect(sessionTitle({ n: 2, title: '   ', messages: [] })).toBe('Чат 2');
+    expect(sessionTitle({ n: 2, title: '   ', messages: [] })).toBe('Chat 2');
   });
 });
 

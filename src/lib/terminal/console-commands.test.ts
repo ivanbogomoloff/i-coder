@@ -94,8 +94,8 @@ describe('resolveConsolePath', () => {
 
   it('resolves .. from currentDir and rejects leaving root', () => {
     expect(resolveConsolePath('src/lib', '../x')).toBe('src/x');
-    expect(() => resolveConsolePath('', '..')).toThrow(/корень/);
-    expect(() => resolveConsolePath('src', '/abs')).toThrow(/относительно/);
+    expect(() => resolveConsolePath('', '..')).toThrow(/leaves the project root/);
+    expect(() => resolveConsolePath('src', '/abs')).toThrow(/must be relative/);
   });
 });
 

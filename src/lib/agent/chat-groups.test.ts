@@ -260,7 +260,7 @@ describe('formatHistoryFromGroups', () => {
     ]);
     const text = formatHistoryFromGroups(groups, (name) => name ?? 'tool');
     expect(text).toBe(
-      'Ошибка:\nКод ошибки: tid-429\n⏳ Слишком много запросов. Подождите немного и попробуйте снова.',
+      'Ошибка:\nError code: tid-429\n⏳ Слишком много запросов. Подождите немного и попробуйте снова.',
     );
   });
 });

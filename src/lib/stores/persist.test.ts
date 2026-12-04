@@ -1,3 +1,4 @@
+import { get } from 'svelte/store';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   LEGACY_PROJECT_KEY,
@@ -9,7 +10,7 @@ import {
   savePersist,
 } from './persist';
 import { createIcoderLiteBuiltinModel, modelReplyLanguage } from '../types';
-import { getDefaultLocale, registerProduct, resetDefaultLocale } from '../product/features';
+import { getDefaultLocale, productFeatures, registerProduct, resetDefaultLocale } from '../product/features';
 
 function byok(extra: Record<string, unknown> = {}) {
   return {
@@ -108,7 +109,7 @@ describe('model reply language', () => {
     expect(loaded.ui).not.toHaveProperty('replyLanguage');
     expect(loaded.models.find((model) => model.id === 'qwen')?.replyLanguage).toBe('en');
     expect(loaded.models.find((model) => model.provider === 'icoder_lite')?.replyLanguage).toBeUndefined();
-    expect(modelReplyLanguage(loaded.models.find((model) => model.provider === 'icoder_pro'))).toBe('ru');
+    expect(modelReplyLanguage(loaded.models.find((model) => model.provider === 'icoder_pro'))).toBe('en');
   });
 
   it('keeps a model language when it is already stored', () => {
@@ -124,19 +125,25 @@ describe('model reply language', () => {
   });
 
   it('stores an explicit language on a built-in model', () => {
-    const parsed = parseModelsSettings({
-      version: 1,
-      models: [{ ...createIcoderLiteBuiltinModel(), replyLanguage: 'en' }],
-      activeModelId: null,
-    });
-    expect(parsed?.models[0]?.replyLanguage).toBe('en');
+    const prev = get(productFeatures);
+    productFeatures.set({ ...prev, icoderModels: true });
+    try {
+      const parsed = parseModelsSettings({
+        version: 1,
+        models: [{ ...createIcoderLiteBuiltinModel(), replyLanguage: 'en' }],
+        activeModelId: null,
+      });
+      expect(parsed?.models[0]?.replyLanguage).toBe('en');
+    } finally {
+      productFeatures.set(prev);
+    }
   });
 
   it('keeps a stored language on a built-in model and defaults the rest to the build', () => {
     const lite = { ...createIcoderLiteBuiltinModel(), replyLanguage: 'en' as const };
     expect(modelReplyLanguage(lite)).toBe('en');
-    expect(modelReplyLanguage(createIcoderLiteBuiltinModel())).toBe('ru');
-    expect(modelReplyLanguage(null)).toBe('ru');
+    expect(modelReplyLanguage(createIcoderLiteBuiltinModel())).toBe('en');
+    expect(modelReplyLanguage(null)).toBe('en');
     expect(modelReplyLanguage({ id: 'qwen', provider: 'ollama', replyLanguage: 'en' })).toBe('en');
   });
 
@@ -282,7 +289,7 @@ describe('settings localStorage', () => {
     expect(saved).not.toContain('secret-plan');
     expect(saved).not.toContain('quest-loader');
     expect(loaded.chatMode).toBe('agent');
-    expect(loaded.models.length).toBeGreaterThan(0);
+    expect(loaded.models).toEqual([]);
   });
 
   it('saves models, chat mode, UI, and web search only', async () => {

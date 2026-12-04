@@ -11,12 +11,15 @@ const rootDir = dirname(fileURLToPath(import.meta.url))
 const productDir = resolve(rootDir, '../client-product')
 const productPublicDir = resolve(productDir, 'public')
 
-/** Monorepo default is on when client-product is present. `0` builds the IDE alone. */
+/** Opt-in. Unset or anything other than `1` builds the OSS IDE. */
 function productBuildEnabled(): boolean {
-  const raw = process.env.VITE_PRODUCT_I_CODER_RU
-  if (raw === '0') return false
-  if (raw === '1') return true
-  return existsSync(productDir)
+  if (process.env.VITE_PRODUCT_I_CODER_RU !== '1') return false
+  if (!existsSync(productDir)) {
+    throw new Error(
+      `VITE_PRODUCT_I_CODER_RU=1 but ${productDir} is missing. Product builds need the monorepo client-product package.`,
+    )
+  }
+  return true
 }
 
 type PaymentPackagesInput = {

@@ -34,8 +34,8 @@ describe('resolveIcoderTokenBalance', () => {
 
 describe('formatIcoderTokenBalanceLabel', () => {
   it('formats compact count', () => {
-    expect(formatIcoderTokenBalanceLabel(16284)).toBe('осталось ~16k');
-    expect(formatIcoderTokenBalanceLabel(0)).toBe('осталось ~0');
+    expect(formatIcoderTokenBalanceLabel(16284)).toBe('~16k left');
+    expect(formatIcoderTokenBalanceLabel(0)).toBe('~0 left');
   });
 });
 

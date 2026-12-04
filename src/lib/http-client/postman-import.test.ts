@@ -71,7 +71,7 @@ describe('convertPostmanToHttp', () => {
   });
 
   it('rejects a collection without requests', () => {
-    expect(() => convertPostmanToHttp({ info: { name: 'Empty' }, item: [] })).toThrow('В коллекции нет запросов');
-    expect(() => convertPostmanToHttp(null)).toThrow('Ожидается объект коллекции Postman');
+    expect(() => convertPostmanToHttp({ info: { name: 'Empty' }, item: [] })).toThrow('The collection has no requests');
+    expect(() => convertPostmanToHttp(null)).toThrow('Expected a Postman collection object');
   });
 });

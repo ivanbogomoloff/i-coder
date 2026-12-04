@@ -40,16 +40,16 @@ describe('terminal mention', () => {
   const terminal = { kind: 'terminal' as const, path: 'терминал', text: 'ls\nREADME.md\nsrc' };
 
   it('shows the number of selected lines in the badge', () => {
-    expect(badgeLabel(terminal)).toBe('Терминал · 3 стр.');
+    expect(badgeLabel(terminal)).toBe('Terminal · 3 lines');
   });
 
   it('ignores trailing newlines when counting lines', () => {
-    expect(badgeLabel({ ...terminal, text: 'one\n\n' })).toBe('Терминал · 1 стр.');
+    expect(badgeLabel({ ...terminal, text: 'one\n\n' })).toBe('Terminal · 1 lines');
   });
 
   it('titles the badge with the first non-empty line', () => {
     expect(mentionTitle({ ...terminal, text: '\n  npm test\nrest' })).toBe(
-      'Выделение из терминала: npm test',
+      'Terminal selection: npm test',
     );
   });
 
@@ -73,30 +73,30 @@ describe('http response mention', () => {
   const http = { kind: 'http' as const, path: 'ответ', text: '{\n  "a": 1\n}' };
 
   it('shows the number of lines in the badge', () => {
-    expect(badgeLabel(http)).toBe('Ответ · 3 стр.');
+    expect(badgeLabel(http)).toBe('Response · 3 lines');
   });
 
   it('titles the badge with the first non-empty line', () => {
-    expect(mentionTitle(http)).toBe('Фрагмент ответа: {');
+    expect(mentionTitle(http)).toBe('Response excerpt: {');
   });
 });
 
 describe('plan mention', () => {
   it('labels a line range like a file selection', () => {
     const mention = { kind: 'plan' as const, path: 'план', startLine: 12, endLine: 18 };
-    expect(badgeLabel(mention)).toBe('план L12:18');
-    expect(mentionTitle(mention)).toBe('план:12-18');
+    expect(badgeLabel(mention)).toBe('plan L12:18');
+    expect(mentionTitle(mention)).toBe('plan:12-18');
   });
 
   it('labels a text snapshot by the number of lines', () => {
     const mention = { kind: 'plan' as const, path: 'план', text: 'curl a\ncurl b' };
-    expect(badgeLabel(mention)).toBe('План · 2 стр.');
-    expect(mentionTitle(mention)).toBe('Фрагмент плана: curl a');
+    expect(badgeLabel(mention)).toBe('Plan · 2 lines');
+    expect(mentionTitle(mention)).toBe('Plan excerpt: curl a');
   });
 
   it('labels the whole plan without a range', () => {
     const mention = { kind: 'plan' as const, path: 'план' };
-    expect(badgeLabel(mention)).toBe('план');
-    expect(mentionTitle(mention)).toBe('План');
+    expect(badgeLabel(mention)).toBe('plan');
+    expect(mentionTitle(mention)).toBe('Plan');
   });
 });

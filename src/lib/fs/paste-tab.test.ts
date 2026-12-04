@@ -121,9 +121,9 @@ describe('resolveSaveAsPath', () => {
   });
 
   it('rejects empty names, extension-only basenames, and parent segments', () => {
-    expect(() => resolveSaveAsPath('', '')).toThrow('Введите имя');
-    expect(() => resolveSaveAsPath('', '.png')).toThrow('Введите имя');
+    expect(() => resolveSaveAsPath('', '')).toThrow('Enter a name');
+    expect(() => resolveSaveAsPath('', '.png')).toThrow('Enter a name');
     expect(() => resolveSaveAsPath('', 'a/../b.png')).toThrow('..');
-    expect(() => resolveSaveAsPath('', 'test/images/.png')).toThrow('Введите имя');
+    expect(() => resolveSaveAsPath('', 'test/images/.png')).toThrow('Enter a name');
   });
 });

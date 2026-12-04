@@ -1,6 +1,6 @@
 import { get } from 'svelte/store';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { PHP_VENDOR_RULES, SEARCH_RULES_HELP, maybeAppendPhpRules, searchRules, withPhpVendorRules } from './rules';
+import { SEARCH_RULES_HELP, maybeAppendPhpRules, searchRules, withPhpVendorRules } from './rules';
 
 vi.mock('../fs/idb', () => ({
   loadHandleValue: vi.fn(async () => null),
@@ -18,7 +18,7 @@ describe('withPhpVendorRules', () => {
   it('appends the vendor block under the help text once', () => {
     const next = withPhpVendorRules(SEARCH_RULES_HELP);
     expect(next.startsWith(SEARCH_RULES_HELP)).toBe(true);
-    expect(next).toContain(PHP_VENDOR_RULES);
+    expect(next).toContain('# PHP: skip vendor except .php sources.');
     expect(withPhpVendorRules(next)).toBe(next);
   });
 

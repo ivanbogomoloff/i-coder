@@ -289,7 +289,7 @@ const row = rows.find((row) => row.name === "{{username}}");
 GET https://example.test/x
 `);
     expect(fetchMock).not.toHaveBeenCalled();
-    expect(result.error).toBe('Не заданы переменные: username');
+    expect(result.error).toBe('Missing variables: username');
     expect(result.scriptError).toBeNull();
   });
 
@@ -356,7 +356,7 @@ client.global.set("found", "{{nope}}");
     expect(result.status).toBe(200);
     expect(result.bodyText).toBe('body');
     expect(result.error).toBeNull();
-    expect(result.scriptError).toBe('Не заданы переменные: nope');
+    expect(result.scriptError).toBe('Missing variables: nope');
     expect(getFileVars(projectKey, httpFilePath)).not.toHaveProperty('found');
   });
 

@@ -57,7 +57,7 @@ describe('laravelInitializationOptions', () => {
   it('refuses an empty docker command', () => {
     expect(laravelInitializationOptions({ laravelPhpMode: 'docker', laravelPhpCommand: '  ' })).toEqual({
       ok: false,
-      error: 'Укажите команду PHP',
+      error: 'Enter the PHP command',
     });
   });
 });

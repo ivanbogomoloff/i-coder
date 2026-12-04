@@ -25,22 +25,22 @@ function segmentsFor(m: ChatMessage) {
 
 describe('activityStatusLine', () => {
   it('uses a present-tense verb and path', () => {
-    expect(activityStatusLine('read_file', 'src/foo.ts')).toBe('Читаю src/foo.ts');
-    expect(activityStatusLine('search_code', 'src')).toBe('Ищу src');
-    expect(activityStatusLine('edit_file', 'src/foo.ts')).toBe('Правлю src/foo.ts');
-    expect(activityStatusLine('list_directory', 'src')).toBe('Смотрю src');
-    expect(activityStatusLine('create_file', 'src/foo.ts')).toBe('Создаю src/foo.ts');
-    expect(activityStatusLine('http_request', 'api.http')).toBe('Запускаю api.http');
-    expect(activityStatusLine('web_search', 'rust tauri')).toBe('Ищу в сети rust tauri');
-    expect(activityStatusLine('fetch_page_text', 'https://example.com')).toBe('Читаю страницу https://example.com');
+    expect(activityStatusLine('read_file', 'src/foo.ts')).toBe('Reading src/foo.ts');
+    expect(activityStatusLine('search_code', 'src')).toBe('Searching src');
+    expect(activityStatusLine('edit_file', 'src/foo.ts')).toBe('Editing src/foo.ts');
+    expect(activityStatusLine('list_directory', 'src')).toBe('Looking at src');
+    expect(activityStatusLine('create_file', 'src/foo.ts')).toBe('Creating src/foo.ts');
+    expect(activityStatusLine('http_request', 'api.http')).toBe('Running api.http');
+    expect(activityStatusLine('web_search', 'rust tauri')).toBe('Searching the web rust tauri');
+    expect(activityStatusLine('fetch_page_text', 'https://example.com')).toBe('Reading page https://example.com');
     expect(activityStatusLine('browser_navigate', 'http://127.0.0.1:5173/')).toBe(
-      'Открываю http://127.0.0.1:5173/',
+      'Opening http://127.0.0.1:5173/',
     );
-    expect(activityStatusLine('browser_snapshot')).toBe('Смотрю страницу');
-    expect(activityStatusLine('db', 'local SELECT 1')).toBe('Запрос к БД local SELECT 1');
-    expect(activityStatusLine('switch_mode', 'терминал')).toBe('Переключение на терминал');
-    expect(activityStatusLine('switch_mode', 'код')).toBe('Переключение на код');
-    expect(activityStatusLine('switch_mode')).toBe('Переключение режима');
+    expect(activityStatusLine('browser_snapshot')).toBe('Looking at the page');
+    expect(activityStatusLine('db', 'local SELECT 1')).toBe('Database query local SELECT 1');
+    expect(activityStatusLine('switch_mode', 'terminal')).toBe('Switching to terminal');
+    expect(activityStatusLine('switch_mode', 'code')).toBe('Switching to code');
+    expect(activityStatusLine('switch_mode')).toBe('Mode switch');
   });
 
   it('drops stage tags', () => {
@@ -57,7 +57,7 @@ describe('latestActivityStatus', () => {
     const actions = segs.flatMap((s) =>
       s.kind === 'action' ? [{ name: s.name, path: s.path }] : [],
     );
-    expect(latestActivityStatus(actions)).toBe('Правлю b.ts');
+    expect(latestActivityStatus(actions)).toBe('Editing b.ts');
   });
 });
 
@@ -99,7 +99,7 @@ describe('buildActivityGroups', () => {
     const items = buildAnswerDisplayItems([assistant, read, edit, list], segmentsFor);
     const groups = buildActivityGroups(items);
 
-    expect(groups.map((g) => g.label)).toEqual(['Исследование', 'Правки']);
+    expect(groups.map((g) => g.label)).toEqual(['Research', 'Edits']);
     expect(groups[0].blocks.map((b) => b.seg?.name)).toEqual(['read_file', 'list_directory']);
     expect(groups[0].blocks.map((b) => b.seg?.path)).toEqual(['a.ts', 'src']);
     expect(groups[0].blocks[0].result?.id).toBe('t1');
@@ -109,7 +109,7 @@ describe('buildActivityGroups', () => {
     expect(isExploreOnlyActivity(groups)).toBe(false);
   });
 
-  it('lists run_command in its own Терминал group with the paired result', () => {
+  it('lists run_command in its own Terminal group with the paired result', () => {
     const assistant = msg({
       id: 'a2',
       role: 'assistant',
@@ -125,7 +125,7 @@ describe('buildActivityGroups', () => {
 
     const groups = buildActivityGroups(buildAnswerDisplayItems([assistant, read, cmd], segmentsFor));
 
-    expect(groups.map((g) => g.label)).toEqual(['Исследование', 'Терминал']);
+    expect(groups.map((g) => g.label)).toEqual(['Research', 'Terminal']);
     expect(groups[1].blocks.map((b) => b.seg?.path)).toEqual(['npm test']);
     expect(groups[1].blocks[0].result?.id).toBe('c1');
     expect(isExploreOnlyActivity(groups)).toBe(false);
@@ -134,12 +134,12 @@ describe('buildActivityGroups', () => {
   it('shows a command that has no assistant segment as a terminal result', () => {
     const cmd = msg({ id: 'c2', role: 'tool', toolName: 'run_command', content: '<tool_response/>' });
     const groups = buildActivityGroups(buildAnswerDisplayItems([cmd], segmentsFor));
-    expect(groups.map((g) => g.label)).toEqual(['Терминал']);
+    expect(groups.map((g) => g.label)).toEqual(['Terminal']);
     expect(groups[0].blocks[0].result?.id).toBe('c2');
   });
 
   it('uses a present-tense status for run_command', () => {
-    expect(activityStatusLine('run_command', 'ls -la')).toBe('Выполняю ls -la');
+    expect(activityStatusLine('run_command', 'ls -la')).toBe('Running ls -la');
   });
 
   it('hides browser snapshots and keeps the other browser actions', () => {
@@ -154,7 +154,7 @@ describe('buildActivityGroups', () => {
       ].join('\n'),
     });
     const groups = buildActivityGroups(buildAnswerDisplayItems([assistant], segmentsFor));
-    expect(groups.map((g) => g.label)).toEqual(['Браузер']);
+    expect(groups.map((g) => g.label)).toEqual(['Browser']);
     expect(groups[0].blocks.map((b) => b.seg?.name)).toEqual(['browser_navigate', 'browser_click']);
     expect(groups[0].blocks.map((b) => b.seg?.path)).toEqual(['https://ya.ru/', '11']);
   });
@@ -181,7 +181,7 @@ describe('buildActivityGroups', () => {
     expect(isExploreOnlyActivity([])).toBe(false);
   });
 
-  it('lists switch_mode in its own Переключения group, ahead of research and edits', () => {
+  it('lists switch_mode in its own Switches group, ahead of research and edits', () => {
     const assistant = msg({
       id: 'a4',
       role: 'assistant',
@@ -194,8 +194,8 @@ describe('buildActivityGroups', () => {
       ].join('\n'),
     });
     const groups = buildActivityGroups(buildAnswerDisplayItems([assistant], segmentsFor));
-    expect(groups.map((g) => g.label)).toEqual(['Переключения', 'Исследование', 'Правки']);
-    expect(groups[0].blocks.map((b) => b.seg?.path)).toEqual(['код', 'терминал']);
+    expect(groups.map((g) => g.label)).toEqual(['Switches', 'Research', 'Edits']);
+    expect(groups[0].blocks.map((b) => b.seg?.path)).toEqual(['code', 'terminal']);
     expect(groups[1].blocks.map((b) => b.seg?.name)).toEqual(['read_file']);
     expect(isExploreOnlyActivity(groups)).toBe(false);
   });
@@ -207,7 +207,7 @@ describe('buildActivityGroups', () => {
         segmentsFor,
       ),
     );
-    expect(groups.map((g) => g.label)).toEqual(['Переключения']);
+    expect(groups.map((g) => g.label)).toEqual(['Switches']);
     expect(isExploreOnlyActivity(groups)).toBe(false);
   });
 });
@@ -227,8 +227,8 @@ describe('countModeSwitches', () => {
     const counts = countModeSwitches(segments);
     expect(counts).toEqual({ total: 4, code: 1, terminal: 2, browser: 0 });
     expect(modeSwitchParts(counts)).toEqual([
-      { label: 'код', count: 1 },
-      { label: 'терминал', count: 2 },
+      { label: 'code', count: 1 },
+      { label: 'terminal', count: 2 },
     ]);
     expect(modeSwitchParts({ total: 0, code: 0, terminal: 0, browser: 0 })).toEqual([]);
   });

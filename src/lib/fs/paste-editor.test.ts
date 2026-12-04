@@ -142,7 +142,7 @@ describe('paste editor tabs', () => {
     setSaveNamePrompt(prompt);
     await saveEditorFile(path);
     expect(prompt).toHaveBeenCalledWith({
-      title: 'Сохранить файл',
+      title: 'Save file',
       defaultName: 'untitled-1.txt',
       parentDir: '',
     });
@@ -154,7 +154,7 @@ describe('paste editor tabs', () => {
     setSaveNamePrompt(prompt);
     await saveEditorFile(path);
     expect(prompt).toHaveBeenCalledWith({
-      title: 'Сохранить файл',
+      title: 'Save file',
       defaultName: 'notes/untitled-1.txt',
       parentDir: '',
     });

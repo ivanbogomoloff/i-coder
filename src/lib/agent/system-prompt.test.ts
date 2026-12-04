@@ -91,11 +91,11 @@ describe('web search tools', () => {
 });
 
 describe('english system prompts', () => {
-  it('keeps every live protocol in English and answers in Russian by default', () => {
+  it('keeps every live protocol in English and answers in English by default', () => {
     for (const mode of ['agent', 'plan', 'ask', 'terminal', 'browser', 'general'] as const) {
       for (const provider of ['openai', 'icoder_lite'] as const) {
         const prompt = buildImmutableSystemPrompt({ provider, mode });
-        expect(prompt).toContain(USER_LANGUAGE_DIRECTIVE);
+        expect(prompt).toContain(USER_LANGUAGE_DIRECTIVE_EN);
         expect(prompt).not.toContain('Ты — автономный');
         expect(prompt).not.toContain('ФАЗА 1: ПЛАНИРОВАНИЕ');
       }
@@ -105,10 +105,10 @@ describe('english system prompts', () => {
     );
     expect(buildPlanModeMessage('icoder_lite')).toContain('PHASE 1: PLANNING');
     expect(buildPlanModeMessage('icoder_lite')).toContain('Keep protocol tags in English.');
-    expect(XML_AGENT_SYSTEM_PROMPT_EN.startsWith(USER_LANGUAGE_DIRECTIVE)).toBe(true);
-    expect(XML_PLAN_SYSTEM_PROMPT_EN.startsWith('CRITICAL LANGUAGE DIRECTIVE:')).toBe(true);
+    expect(XML_AGENT_SYSTEM_PROMPT_EN.startsWith(USER_LANGUAGE_DIRECTIVE_EN)).toBe(true);
+    expect(XML_PLAN_SYSTEM_PROMPT_EN.startsWith(USER_LANGUAGE_DIRECTIVE_EN)).toBe(true);
     expect(XML_PLAN_SYSTEM_PROMPT_EN).toContain('Keep protocol tags in English.');
-    expect(ASK_SYSTEM_PROMPT_EN.startsWith(USER_LANGUAGE_DIRECTIVE)).toBe(true);
+    expect(ASK_SYSTEM_PROMPT_EN.startsWith(USER_LANGUAGE_DIRECTIVE_EN)).toBe(true);
 
     // Strict Russian language directive requirements:
     expect(USER_LANGUAGE_DIRECTIVE).toContain('CRITICAL LANGUAGE DIRECTIVE');

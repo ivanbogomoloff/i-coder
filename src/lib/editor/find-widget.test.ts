@@ -57,7 +57,7 @@ describe('findWidget', () => {
     expect(view.state.selection.main.from).toBe(at);
     expect(view.state.selection.main.to).toBe(at + tail.length);
     expect(getSearchQuery(view.state).search).toBe(tail);
-    expect(view.dom.querySelector('.cm-find-count')?.textContent).toBe('1 из 1');
+    expect(view.dom.querySelector('.cm-find-count')?.textContent).toBe('1 of 1');
   });
 
   it('keeps the same hit when the query grows', () => {
@@ -67,7 +67,7 @@ describe('findWidget', () => {
     typeSearch(input, 'be');
     const at = doc.indexOf('beta');
     expect(view.state.selection.main.from).toBe(at);
-    expect(view.dom.querySelector('.cm-find-count')?.textContent).toBe('1 из 2');
+    expect(view.dom.querySelector('.cm-find-count')?.textContent).toBe('1 of 2');
     typeSearch(input, 'bet');
     expect(view.state.selection.main.from).toBe(at);
     expect(view.state.selection.main.to).toBe(at + 'bet'.length);
@@ -89,7 +89,7 @@ describe('findWidget', () => {
     typeSearch(searchField(view), 'alpha');
     expect(view.state.selection.main.from).toBe(0);
     expect(view.state.selection.main.to).toBe('alpha'.length);
-    expect(view.dom.querySelector('.cm-find-count')?.textContent).toBe('1 из 2');
+    expect(view.dom.querySelector('.cm-find-count')?.textContent).toBe('1 of 2');
   });
 
   it('selects the first match on the frame after ctrl+v', async () => {

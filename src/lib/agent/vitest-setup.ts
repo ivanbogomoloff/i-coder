@@ -1,6 +1,6 @@
 import { PRODUCT_FEATURE_IDS, registerProduct } from '../product/features';
 
-if (process.env.VITE_PRODUCT_I_CODER_RU !== '0') {
+if (process.env.VITE_PRODUCT_I_CODER_RU === '1') {
   registerProduct({ features: PRODUCT_FEATURE_IDS, defaultLocale: 'ru' });
 }
 

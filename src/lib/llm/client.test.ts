@@ -66,7 +66,7 @@ describe('extractLlmErrorReason', () => {
       extractLlmErrorReason(
         JSON.stringify({ error: { message_key: 'proxy.rate_limit_exceeded' } }),
       ),
-    ).toContain('Слишком много запросов');
+    ).toContain('Too many requests');
   });
 
   it('reads nested error.message', () => {
@@ -102,8 +102,8 @@ describe('extractLlmErrorTraceId', () => {
 
 describe('formatChatErrorCode', () => {
   it('always prints the label, with a dash when the trace id is missing', () => {
-    expect(formatChatErrorCode('tid-1')).toBe('Код ошибки: tid-1');
-    expect(formatChatErrorCode('  ')).toBe('Код ошибки: —');
+    expect(formatChatErrorCode('tid-1')).toBe('Error code: tid-1');
+    expect(formatChatErrorCode('  ')).toBe('Error code: —');
     expect(traceIdFromHeaders({ 'X-Trace-Id': 'tid-header' })).toBe('tid-header');
   });
 });
@@ -118,7 +118,7 @@ describe('humanizeChatError', () => {
       }),
     );
     const content = humanizeChatError(err).content;
-    expect(content).toBe('🚫 Доступ запрещён.');
+    expect(content).toBe('🚫 Access denied.');
     expect(content).not.toContain('tariff');
     expect(err.traceId).toBe('tid-403');
   });
@@ -132,7 +132,7 @@ describe('humanizeChatError', () => {
     const view = humanizeChatError(err);
     expect(err.code).toBe('context_too_large');
     expect(view.errorAction).toBeUndefined();
-    expect(view.content).toContain('начните новый чат');
+    expect(view.content).toContain('start a new chat');
   });
 
   it('shows the proxy personal-data phrase instead of a generic failure', () => {
@@ -158,7 +158,7 @@ describe('humanizeChatError', () => {
   it('uses a fallback when a personal-data error has no phrase', () => {
     const err = new LlmHttpError(400, 'Bad Request', '', '', 'personal_data_detected');
     expect(humanizeChatError(err).content).toBe(
-      'В запросе найдены персональные данные. Уберите их и повторите запрос.',
+      'The request contains personal data. Remove it and try again.',
     );
   });
 
@@ -171,7 +171,7 @@ describe('humanizeChatError', () => {
     const view = humanizeChatError(err);
     expect(err.code).toBe('run_budget_exceeded');
     expect(view.errorAction).toBeUndefined();
-    expect(view.content).toContain('сберечь ваш основной баланс');
+    expect(view.content).toContain('protect your main balance');
   });
 
   it('asks to pay when the balance itself is empty', () => {
@@ -183,7 +183,7 @@ describe('humanizeChatError', () => {
     const view = humanizeChatError(err);
     expect(err.currentBalance).toBe(0);
     expect(view.errorAction).toBe('pay');
-    expect(view.content).toContain('Недостаточно токенов на счету');
+    expect(view.content).toContain('Not enough tokens on the account');
   });
 
   it('mentions the remaining balance when a trimmed context still does not fit', () => {
@@ -205,7 +205,7 @@ describe('humanizeChatError', () => {
     expect(err.estimatedTokens).toBe(5000);
     expect(view.errorAction).toBe('pay');
     expect(view.content).toContain('282');
-    expect(view.content).toContain('сокращения контекста');
+    expect(view.content).toContain('context was shortened');
   });
 
   it('asks to login on icoder 401', () => {
@@ -216,7 +216,7 @@ describe('humanizeChatError', () => {
   it('hides technical 404 / raw JSON from chat', () => {
     const fromBody = llmHttpErrorFromResponse(404, 'Not Found', '{"error_msg":"404 Not Found"}');
     const content = humanizeChatError(fromBody).content;
-    expect(content).toBe('😕 Модель или сервис провайдера не найдены. Попробуйте ещё раз.');
+    expect(content).toBe('😕 The model or provider service was not found. Try again.');
     expect(content).not.toContain('error_msg');
     expect(content).not.toContain('{');
   });
@@ -226,7 +226,7 @@ describe('humanizeChatError', () => {
       '<!DOCTYPE html><html data-dpl-id="dpl_x"><head><meta charSet="utf-8"/></head></html>';
     const fromBody = llmHttpErrorFromResponse(404, 'Not Found', html);
     const content = humanizeChatError(fromBody).content;
-    expect(content).toBe('😕 Модель или сервис провайдера не найдены. Попробуйте ещё раз.');
+    expect(content).toBe('😕 The model or provider service was not found. Try again.');
     expect(content).not.toContain('<!DOCTYPE');
     expect(content).not.toContain('<html');
   });
@@ -238,21 +238,21 @@ describe('humanizeChatError', () => {
       JSON.stringify({ error: { code: 'upstream_unavailable', message: 'LLM upstream unavailable' } }),
     );
     const content = humanizeChatError(fromBody).content;
-    expect(content).toBe('😕 Модель или сервис провайдера не найдены. Попробуйте ещё раз.');
+    expect(content).toBe('😕 The model or provider service was not found. Try again.');
     expect(content).not.toContain('LLM upstream unavailable');
   });
 
   it('hides provider error_msg for 404', () => {
     const err = llmHttpErrorFromResponse(404, 'Not Found', '{"error_msg":"model is disabled"}');
     const content = humanizeChatError(err).content;
-    expect(content).toBe('😕 Модель или сервис провайдера не найдены. Попробуйте ещё раз.');
+    expect(content).toBe('😕 The model or provider service was not found. Try again.');
     expect(content).not.toContain('model is disabled');
   });
 
   it('hides redirect target from chat', () => {
     const err = new LlmHttpError(302, 'Found', 'Неожиданный редирект на /login');
     const content = humanizeChatError(err).content;
-    expect(content).toBe('🔀 Неожиданный редирект от сервера. Попробуйте позже или смените модель.');
+    expect(content).toBe('🔀 Unexpected redirect from the server. Try again later or switch models.');
     expect(content).not.toContain('/login');
   });
 
@@ -285,7 +285,7 @@ describe('humanizeChatError', () => {
     for (const err of [fromProvider, fromGateway]) {
       const content = humanizeChatError(err).content;
       expect(content).toBe(
-        '⏳ Слишком много запросов. Подождите немного и попробуйте снова.',
+        '⏳ Too many requests. Wait a moment and try again.',
       );
       expect(content).not.toMatch(/rate limit|too many llm/i);
     }
@@ -294,7 +294,7 @@ describe('humanizeChatError', () => {
   it('uses fallback copy for technical 5xx', () => {
     const err = new LlmHttpError(500, 'Internal Server Error', 'Internal Server Error');
     expect(humanizeChatError(err).content).toBe(
-      '🛠️ Сервис временно недоступен. Попробуйте позже.',
+      '🛠️ The service is temporarily unavailable. Try again later.',
     );
   });
 });

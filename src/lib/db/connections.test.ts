@@ -54,8 +54,8 @@ describe('db connections', () => {
   });
 
   it('names copies without collisions', () => {
-    expect(copyConnectionName('Local', [])).toBe('Local (копия)');
-    expect(copyConnectionName('Local', ['Local (копия)'])).toBe('Local (копия 2)');
-    expect(copyConnectionName('Local', ['Local (копия)', 'Local (копия 2)'])).toBe('Local (копия 3)');
+    expect(copyConnectionName('Local', [])).toBe('Local (copy)');
+    expect(copyConnectionName('Local', ['Local (copy)'])).toBe('Local (copy 2)');
+    expect(copyConnectionName('Local', ['Local (copy)', 'Local (copy 2)'])).toBe('Local (copy 3)');
   });
 });

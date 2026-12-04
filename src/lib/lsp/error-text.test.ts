@@ -23,7 +23,7 @@ describe('lspErrorText', () => {
 
   it('does not stringify a bare object', () => {
     const text = lspErrorText({ code: -32603 });
-    expect(text).toBe('Неизвестная ошибка LSP');
+    expect(text).toBe('Unknown LSP error');
     expect(text).not.toContain('[object Object]');
   });
 });

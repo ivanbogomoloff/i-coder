@@ -202,7 +202,7 @@ describe('convertSwaggerToHttp', () => {
   });
 
   it('rejects a spec without requests', () => {
-    expect(() => convertSwaggerToHttp({ paths: {} })).toThrow('В спецификации нет запросов');
-    expect(() => convertSwaggerToHttp(null)).toThrow('Ожидается объект OpenAPI или Swagger');
+    expect(() => convertSwaggerToHttp({ paths: {} })).toThrow('The specification has no requests');
+    expect(() => convertSwaggerToHttp(null)).toThrow('Expected an OpenAPI or Swagger object');
   });
 });

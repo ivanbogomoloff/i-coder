@@ -96,7 +96,7 @@ describe('previewFsUrl', () => {
   });
 
   it('rejects traversal and foreign paths', () => {
-    expect(() => previewFsUrl('id', '../secret.html')).toThrow('Некорректный путь');
+    expect(() => previewFsUrl('id', '../secret.html')).toThrow('Invalid path');
     expect(parsePreviewFsPath('/preview/fs/s/id/../secret.html')).toBeNull();
     expect(parsePreviewFsPath('/preview/index.html')).toBeNull();
     expect(parsePreviewFsPath('/preview/fs/s/id/')).toBeNull();
@@ -156,8 +156,8 @@ describe('joinAbsPath', () => {
   });
 
   it('rejects parent segments', () => {
-    expect(() => joinAbsPath('/work/app', '../secret.html')).toThrow('Некорректный путь');
-    expect(() => joinAbsPath('/work/app', '')).toThrow('Некорректный путь');
+    expect(() => joinAbsPath('/work/app', '../secret.html')).toThrow('Invalid path');
+    expect(() => joinAbsPath('/work/app', '')).toThrow('Invalid path');
   });
 });
 
@@ -170,7 +170,7 @@ describe('toAbsolutePath', () => {
   });
 
   it('rejects parent segments', () => {
-    expect(() => toAbsolutePath('/work/app', '../secret')).toThrow('Некорректный путь');
+    expect(() => toAbsolutePath('/work/app', '../secret')).toThrow('Invalid path');
   });
 });
 
@@ -192,7 +192,7 @@ describe('fileUrlForPath', () => {
 describe('openHtmlPreview', () => {
   it('rejects unsupported filesystems without opening a popup', async () => {
     await expect(openHtmlPreview({} as never, 'index.html')).rejects.toThrow(
-      'Неподдерживаемая файловая система',
+      'Unsupported file system',
     );
   });
 });

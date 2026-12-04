@@ -107,14 +107,14 @@ describe('prepareRequestBody multipart boundary', () => {
       runtimeVars: {},
     });
     await expect(prepareRequestBody('marking.http', resolved)).rejects.toThrow(
-      'В теле нет границы --Other',
+      'Body is missing the boundary --Other',
     );
   });
 
   it('reports a missing upload file', async () => {
     files.delete('samples/codes.csv');
     await expect(prepareRequestBody('marking.http', resolvedBoundary())).rejects.toThrow(
-      'Файл не найден: samples/codes.csv',
+      'File not found: samples/codes.csv',
     );
   });
 });

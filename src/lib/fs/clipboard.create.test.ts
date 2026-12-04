@@ -66,7 +66,7 @@ describe('createFsFile nested path', () => {
   });
 
   it('rejects invalid nested basenames before writing', async () => {
-    await expect(createFsFile('', 'привет/мир/.json')).rejects.toThrow('Введите имя');
+    await expect(createFsFile('', 'привет/мир/.json')).rejects.toThrow('Enter a name');
     expect(createFile).not.toHaveBeenCalled();
     expect(refreshTree).not.toHaveBeenCalled();
   });

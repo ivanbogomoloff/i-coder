@@ -91,8 +91,8 @@ describe('buildDesktopCommand', () => {
 
 describe('validateParamsList', () => {
   it('rejects reserved keys', () => {
-    expect(validateParamsList([{ key: 'CURRENT_DIR', value: 'x' }])).toMatch(/зарезервирован/);
-    expect(validateParamsList([{ key: 'CURRENT_CLASS', value: 'x' }])).toMatch(/зарезервирован/);
-    expect(validateParamsList([{ key: '1bad', value: 'x' }])).toMatch(/Некорректный/);
+    expect(validateParamsList([{ key: 'CURRENT_DIR', value: 'x' }])).toMatch(/reserved/);
+    expect(validateParamsList([{ key: 'CURRENT_CLASS', value: 'x' }])).toMatch(/reserved/);
+    expect(validateParamsList([{ key: '1bad', value: 'x' }])).toMatch(/Invalid key/);
   });
 });

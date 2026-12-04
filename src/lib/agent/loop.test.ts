@@ -29,14 +29,13 @@ import {
   runAgent,
   runPlanExecution,
   stopSession,
-  REPORT_NUDGE_RU,
-  WRITE_FINISH_NUDGE_RU,
+  WRITE_FINISH_NUDGE_EN,
 } from './loop';
 import type { ChatMessage, LlmCallUsage, LlmModel } from '../types';
 import { COMPACTION_INSTRUCTION_MARKER } from './context-budget';
 import {
   advanceRepetition,
-  LOOP_WARN_RU,
+  LOOP_WARN_EN,
   repetitionAction,
   toolStepFingerprint,
 } from './step-ledger';
@@ -535,7 +534,7 @@ describe('write-only finish nudge', () => {
     const next = mockStreamText.mock.calls[1][0].messages as { role: string; content: string }[];
     const lastUser = [...next].reverse().find((m) => m.role === 'user');
     expect(lastUser?.content).toContain('Applied Diff Hunk:');
-    expect(lastUser?.content).toContain(WRITE_FINISH_NUDGE_RU);
+    expect(lastUser?.content).toContain(WRITE_FINISH_NUDGE_EN);
     const ide = next.find((m) => m.role === 'user' && m.content.includes('<ide_context>'));
     expect(ide?.content).toContain('js/level.js');
     expect(ide?.content).not.toContain('UNIQUE_BODY_TOKEN');
@@ -736,9 +735,9 @@ describe('agent run with done and code index preview', () => {
     expect(mockStreamText).toHaveBeenCalledTimes(3);
     const third = mockStreamText.mock.calls[2][0].messages as { role: string; content: string }[];
     const warned = [...third].reverse().find((m) => m.role === 'user');
-    expect(warned?.content).toContain(LOOP_WARN_RU);
+    expect(warned?.content).toContain(LOOP_WARN_EN);
     const errors = get(messages).filter((m) => m.role === 'error');
-    expect(errors.at(-1)?.content).toContain('действия зациклились (3 из 3)');
+    expect(errors.at(-1)?.content).toContain('actions looped (3 of 3)');
   });
 
   it('sends the code index only in the current request, not in session content or the next turn', async () => {
@@ -920,7 +919,7 @@ describe('runAgent in plan mode', () => {
     const msgs = get(messages);
     const lastMsg = msgs[msgs.length - 1];
     expect(lastMsg.role).toBe('error');
-    expect(lastMsg.content).toContain('В режиме плана редактирование недоступно');
+    expect(lastMsg.content).toContain('Editing is unavailable in plan mode');
   });
 
   it('sends continue prompt for incomplete checklist and completes when done is emitted', async () => {
@@ -956,11 +955,11 @@ describe('runAgent in plan mode', () => {
     // Second call should have included the continue nudge
     const secondCallMessages = mockStreamText.mock.calls[1][0].messages;
     const lastUserMsg = secondCallMessages[secondCallMessages.length - 1];
-    expect(lastUserMsg.content).toContain('План не завершён (нет <done />). Продолжи чеклист');
+    expect(lastUserMsg.content).toContain('The plan is incomplete (no <done />). Continue the checklist');
 
     // Nudge must NOT be in the persistent chat messages store
     const chatMsgs = get(messages);
-    expect(chatMsgs.some((m) => m.content.includes('План не завершён'))).toBe(false);
+    expect(chatMsgs.some((m) => m.content.includes('plan is incomplete'))).toBe(false);
 
     // Plan state must contain combined tasks from both steps
     const plan = get(planState);
@@ -996,7 +995,7 @@ describe('runAgent in plan mode', () => {
     expect(vi.mocked(createProxyModel).mock.calls[0][1]).toBe('plan');
     expect(mockStreamText).toHaveBeenCalledTimes(2);
     const retryMessages = mockStreamText.mock.calls[1][0].messages;
-    expect(retryMessages[retryMessages.length - 1].content).toContain('обычным текстом после </thought>');
+    expect(retryMessages[retryMessages.length - 1].content).toContain('plain text after </thought>');
     expect(get(messages).some((m) => m.content.includes('Плана нету'))).toBe(false);
 
     const assistants = get(messages).filter((m) => m.role === 'assistant');
@@ -1060,7 +1059,7 @@ describe('runAgent in plan mode', () => {
 
     expect(mockStreamText).toHaveBeenCalledTimes(2);
     expect(mockStreamText.mock.calls[1][0].messages.at(-1).content).toContain(
-      'обычным текстом после </thought>',
+      'plain text after </thought>',
     );
   });
 
@@ -1082,16 +1081,16 @@ describe('runAgent in plan mode', () => {
 
     expect(mockStreamText).toHaveBeenCalledTimes(3);
     expect(mockStreamText.mock.calls[1][0].messages.at(-1).content).toContain(
-      'обычным текстом после </thought>',
+      'plain text after </thought>',
     );
     expect(mockStreamText.mock.calls[2][0].messages.at(-1).content).toContain(
-      'обычным текстом после </thought>',
+      'plain text after </thought>',
     );
 
     const msgs = get(messages);
     expect(msgs.some((m) => m.role === 'assistant' && m.final)).toBe(false);
     expect(msgs.at(-1)?.role).toBe('error');
-    expect(msgs.at(-1)?.content).toContain('план не завершён');
+    expect(msgs.at(-1)?.content).toContain('the plan was not finished');
     expect(get(planState)?.status).not.toBe('ready');
     expect(get(planState)?.tasks ?? []).toEqual([]);
   });
@@ -1123,7 +1122,7 @@ describe('runAgent in plan mode', () => {
     expect(mockStreamText).toHaveBeenCalledTimes(2);
     const retryMessages = mockStreamText.mock.calls[1][0].messages;
     expect(retryMessages[retryMessages.length - 1].content).toContain(
-      'достиг лимита токенов модели и был обрезан',
+      'hit the model token limit and was truncated',
     );
   });
 
@@ -1194,7 +1193,7 @@ describe('runAgent in plan mode', () => {
     expect(mockStreamText).toHaveBeenCalledTimes(3);
     const retryMessages = mockStreamText.mock.calls[1][0].messages;
     expect(retryMessages[retryMessages.length - 1].content).toContain(
-      'Предыдущий ответ содержал только внутреннее рассуждение',
+      'contained only internal reasoning',
     );
 
     // Should stop with a model/upstream empty-response error, not a timeout.
@@ -1328,8 +1327,8 @@ describe('plan execution stays active after a pause', () => {
     expect(get(isAgentBusy)).toBe(false);
     const msgs = get(messages);
     const stop = msgs.find((m) => m.role === 'error' && m.stepLimit);
-    expect(stop?.content).toContain('без действия');
-    expect(stop?.content).not.toContain('Лимит шагов исчерпан');
+    expect(stop?.content).toContain('without an action');
+    expect(stop?.content).not.toContain('Step limit reached');
   });
 
   it('continues the approved plan when the user says to go on', async () => {
@@ -1391,8 +1390,8 @@ describe('plan execution stays active after a pause', () => {
 
     expect(mockStreamText).toHaveBeenCalledTimes(11);
     const stop = get(messages).find((m) => m.role === 'error' && m.stepLimit);
-    expect(stop?.content).toContain('11 из 11');
-    expect(stop?.content).not.toContain('24 из 24');
+    expect(stop?.content).toContain('11 of 11');
+    expect(stop?.content).not.toContain('24 of 24');
   }, 20_000);
 
   it('starts plan execution in the general agent on desktop', async () => {
@@ -1596,10 +1595,10 @@ describe('ask sessions keep separate step limits', () => {
     const calls = mockStreamText.mock.calls.map((call) => JSON.stringify(call[0]));
     expect(calls.filter((body) => body.includes('задача альфа'))).toHaveLength(6);
     expect(calls.filter((body) => body.includes('задача бета'))).toHaveLength(6);
-    expect(readSessionMessages(first).some((m) => m.role === 'error' && m.stepLimit && m.content.includes('Лимит шагов исчерпан (6 из 6)'))).toBe(true);
-    expect(readSessionMessages(first).some((m) => m.content.includes('Чтение — 6'))).toBe(true);
-    expect(readSessionMessages(second).some((m) => m.role === 'error' && m.stepLimit && m.content.includes('Лимит шагов исчерпан (6 из 6)'))).toBe(true);
-    expect(readSessionMessages(second).some((m) => m.content.includes('Чтение — 6'))).toBe(true);
+    expect(readSessionMessages(first).some((m) => m.role === 'error' && m.stepLimit && m.content.includes('Step limit reached (6 of 6)'))).toBe(true);
+    expect(readSessionMessages(first).some((m) => m.content.includes('Reads — 6'))).toBe(true);
+    expect(readSessionMessages(second).some((m) => m.role === 'error' && m.stepLimit && m.content.includes('Step limit reached (6 of 6)'))).toBe(true);
+    expect(readSessionMessages(second).some((m) => m.content.includes('Reads — 6'))).toBe(true);
   }, 20_000);
 });
 
@@ -1927,13 +1926,13 @@ describe('stopSession', () => {
     const second = runAgent('second', { onError: vi.fn(), onStreaming: vi.fn() });
     await vi.waitFor(() => expect(mockStreamText).toHaveBeenCalledTimes(2));
     expect(sessionRunOf(sessionId).status).toBe('running');
-    expect(get(agentStreamPhase)?.message).toBe('Анализ задачи...');
+    expect(get(agentStreamPhase)?.message).toBe('Analyzing the task...');
 
     emitPhase?.({ phase: 'thinking', message: 'LATE' });
     releaseFirst();
     await first;
 
-    expect(get(agentStreamPhase)?.message).toBe('Анализ задачи...');
+    expect(get(agentStreamPhase)?.message).toBe('Analyzing the task...');
     expect(sessionRunOf(sessionId).streaming).not.toContain('SHOULD-NOT-STICK');
     expect(sessionRunOf(sessionId).status).toBe('running');
     expect(onPhase).not.toHaveBeenCalledWith(expect.objectContaining({ message: 'LATE' }));
@@ -1950,7 +1949,7 @@ describe('stopSession', () => {
     patchSessionRun(sessionId, {
       status: 'running',
       streaming: '',
-      phase: { phase: 'thinking', message: 'Анализ задачи...' },
+      phase: { phase: 'thinking', message: 'Analyzing the task...' },
       toolLine: null,
     });
     expect(sessionRunOf(sessionId).status).toBe('running');
@@ -2059,7 +2058,7 @@ describe('general agent switch', () => {
 
     expect(mockStreamText).toHaveBeenCalledTimes(4);
     const stop = get(messages).find((message) => message.role === 'error' && message.stepLimit);
-    expect(stop?.content).toContain('Лимит самокоррекций исчерпан (3 из 3)');
+    expect(stop?.content).toContain('Self-correction limit reached (3 of 3)');
   });
 
   it('rejects two switches in a row and does not nudge a write to finish', async () => {
@@ -2083,7 +2082,7 @@ describe('general agent switch', () => {
     expect(joined).toContain('<mode_protocol mode="code">');
     expect(joined).not.toContain('<mode_protocol mode="terminal">');
     const afterEdit = sent(3).messages.map((message) => message.content).join('\n');
-    expect(afterEdit).not.toContain(WRITE_FINISH_NUDGE_RU);
+    expect(afterEdit).not.toContain(WRITE_FINISH_NUDGE_EN);
   });
 
   it('applies an edit and a following switch in one reply', async () => {
@@ -2191,9 +2190,9 @@ describe('self-correction limit', () => {
 
     expect(mockStreamText).toHaveBeenCalledTimes(11);
     const stop = get(messages).find((m) => m.role === 'error' && m.stepLimit);
-    expect(stop?.content).toContain('Лимит самокоррекций исчерпан (10 из 10)');
-    expect(stop?.content).toMatch(/[Кк]оманды — 11/);
-    expect(stop?.content).not.toContain('Лимит шагов исчерпан');
+    expect(stop?.content).toContain('Self-correction limit reached (10 of 10)');
+    expect(stop?.content).toMatch(/Commands — 11/);
+    expect(stop?.content).not.toContain('Step limit reached');
   }, 20_000);
 
   it('does not count a successful write toward the self-correction cap', async () => {
@@ -2505,7 +2504,7 @@ describe('run interruptions stay in the chat', () => {
     expect(hooks.onError).not.toHaveBeenCalled();
     const errs = get(messages).filter((m) => m.role === 'error');
     expect(errs).toHaveLength(1);
-    expect(errs[0]?.content).toBe('Не удалось отправить запрос. Проверьте соединение и повторите.');
+    expect(errs[0]?.content).toBe('The request could not be sent. Check the connection and try again.');
     expect(errs[0]?.errorRetryable).toBe(true);
     expect(errs[0]?.errorStatus).toBeUndefined();
     expect(get(messages).some((m) => m.role === 'user')).toBe(true);

@@ -45,7 +45,7 @@ describe('WorkspaceFs writes', () => {
     expect(err).not.toBeNull();
     expect(err!.name).toBe('NoModificationAllowedError');
     expect(err!.message).toContain('locked.txt');
-    expect(err!.message).toContain('другой программе');
+    expect(err!.message).toContain('another program');
   });
 
   it('aborts the writable when write() fails, so the lock is released', async () => {
