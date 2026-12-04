@@ -1,0 +1,22 @@
+import { denySegments as goDeny } from './go';
+import { denySegments as phpDeny } from './php';
+import { denySegments as pythonDeny } from './python';
+import { denySegments as typescriptDeny } from './typescript';
+import { denySegments as yamlDeny } from './yaml';
+
+/** Folder names that never hold project code, whatever the language. */
+const GENERIC_DENY: readonly string[] = ['var', 'log', 'logs', 'cache', 'tmp', 'temp', 'node_modules', '.git'];
+
+/**
+ * Preset for new projects. A path segment in this set excludes the folder and its subtree,
+ * unless the user sets an explicit `include: true` on that folder or a child.
+ * Per-language lists are merged: a folder named `vendor` is denied in any project.
+ */
+export const PRESET_DENY_SEGMENTS: ReadonlySet<string> = new Set([
+  ...GENERIC_DENY,
+  ...phpDeny,
+  ...typescriptDeny,
+  ...goDeny,
+  ...pythonDeny,
+  ...yamlDeny,
+]);

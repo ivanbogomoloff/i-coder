@@ -1,0 +1,399 @@
+# Сборка desktop (тег desktop-v*) на CircleCI: Linux AppImage, macOS arm/intel, Windows NSIS.
+# Корень репозитория — этот клиент, без каталога client/ монорепо.
+#
+# В настройках проекта выберите этот файл как pipeline config, не «GitHub Actions workflows».
+# Задайте project env GITHUB_TOKEN — PAT с contents: write, им публикуется draft GitHub Release.
+# Не запускайте вместе с .github/workflows/desktop.yml: оба пишут один и тот же draft release.
+version: 2.1
+
+commands:
+  install-node:
+    steps:
+      - run:
+          name: Install Node.js 22
+          command: |
+            set -euo pipefail
+            case "$(uname -s)" in
+              Linux)
+                os=linux
+                ext=tar.xz
+                if ! command -v xz >/dev/null 2>&1; then
+                  sudo apt-get update
+                  sudo apt-get install -y xz-utils
+                fi
+                ;;
+              Darwin)
+                os=darwin
+                ext=tar.xz
+                ;;
+              MINGW*|MSYS*|CYGWIN*)
+                os=win
+                ext=zip
+                ;;
+              *)
+                echo "unsupported os $(uname -s)" >&2
+                exit 1
+                ;;
+            esac
+            case "$(uname -m)" in
+              x86_64|amd64) arch=x64 ;;
+              aarch64|arm64) arch=arm64 ;;
+              *)
+                echo "unsupported arch $(uname -m)" >&2
+                exit 1
+                ;;
+            esac
+            sums_file=$(mktemp)
+            curl -fsSL https://nodejs.org/dist/latest-v22.x/SHASUMS256.txt -o "$sums_file"
+            ver=$(grep -oE 'v22\.[0-9]+\.[0-9]+' "$sums_file" || true)
+            rm -f "$sums_file"
+            ver=${ver%%$'\n'*}
+            [ -n "$ver" ]
+            name="node-${ver}-${os}-${arch}"
+            url="https://nodejs.org/dist/${ver}/${name}.${ext}"
+            if [ -z "${BASH_ENV:-}" ]; then
+              echo "BASH_ENV is not set" >&2
+              exit 1
+            fi
+            echo "download $url"
+            tmp=$(mktemp -d)
+            curl -fsSL -o "$tmp/node.pkg" "$url"
+            if [ "$ext" = zip ]; then
+              if command -v unzip >/dev/null 2>&1; then
+                unzip -q "$tmp/node.pkg" -d "$tmp"
+              else
+                pkg_win=$(cygpath -w "$tmp/node.pkg")
+                dest_win=$(cygpath -w "$tmp")
+                MSYS_NO_PATHCONV=1 powershell.exe -NoProfile -Command "Expand-Archive -LiteralPath '$pkg_win' -DestinationPath '$dest_win'"
+              fi
+            else
+              tar -xJf "$tmp/node.pkg" -C "$tmp"
+            fi
+            rm -rf "$HOME/.local/node"
+            mkdir -p "$HOME/.local"
+            mv "$tmp/$name" "$HOME/.local/node"
+            rm -rf "$tmp"
+            echo 'export PATH="$HOME/.local/node/bin:$HOME/.local/node:$PATH"' >> "$BASH_ENV"
+            export PATH="$HOME/.local/node/bin:$HOME/.local/node:$PATH"
+            hash -r
+            node -v
+            npm -v
+
+  install-rust:
+    parameters:
+      targets:
+        type: string
+        default: ""
+    steps:
+      - run:
+          name: Install Rust
+          command: |
+            set -euo pipefail
+            if ! command -v rustup >/dev/null 2>&1 && [ ! -x "$HOME/.cargo/bin/rustup" ]; then
+              case "$(uname -s)" in
+                MINGW*|MSYS*|CYGWIN*)
+                  curl -fsSL -o "$HOME/rustup-init.exe" https://static.rust-lang.org/rustup/dist/x86_64-pc-windows-msvc/rustup-init.exe
+                  MSYS_NO_PATHCONV=1 "$HOME/rustup-init.exe" -y --default-toolchain stable --profile minimal
+                  ;;
+                *)
+                  curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs | sh -s -- -y --default-toolchain stable --profile minimal
+                  ;;
+              esac
+            fi
+            echo 'export PATH="$HOME/.cargo/bin:$PATH"' >> "$BASH_ENV"
+            export PATH="$HOME/.cargo/bin:$PATH"
+            hash -r
+            rustup default stable
+            targets="<< parameters.targets >>"
+            if [ -n "$targets" ]; then
+              rustup target add ${targets//,/ }
+            fi
+            rustc --version
+
+  install-linux-packages:
+    steps:
+      - run:
+          name: Linux system packages
+          command: |
+            set -euo pipefail
+            sudo apt-get update
+            # libwebkit2gtk-4.1 — SONAME API (с WebKitGTK 2.42). Версию не пиним:
+            # раннер ubuntu-24.04 ставит текущий пакет из архива (база 2.44.0,
+            # updates/security на ноябрь 2026 — 2.52.6). AppImage библиотеку не
+            # кладёт внутрь: у пользователя грузится системный libwebkit2gtk-4.1-0,
+            # то есть движок не старше 2.42 (Popover API есть).
+            sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf file squashfs-tools
+
+  install-frontend:
+    steps:
+      - run:
+          name: Frontend dependencies
+          command: npm ci
+
+  set-version-from-tag:
+    steps:
+      - run:
+          name: Version from tag
+          command: |
+            set -euo pipefail
+            if [ -z "${CIRCLE_TAG:-}" ]; then
+              echo "CIRCLE_TAG is empty" >&2
+              exit 1
+            fi
+            export DESKTOP_TAG="$CIRCLE_TAG"
+            node scripts/desktop-set-version-from-tag.mjs
+
+  load-msvc:
+    steps:
+      - run:
+          name: Load MSVC environment
+          command: |
+            set -euo pipefail
+            vsdevcmd=""
+            finder=find
+            [ -x /usr/bin/find ] && finder=/usr/bin/find
+            for root in "/c/Program Files/Microsoft Visual Studio/2022" "/c/Program Files (x86)/Microsoft Visual Studio/2022"; do
+              [ -d "$root" ] || continue
+              found=$("$finder" "$root" -name VsDevCmd.bat -print 2>/dev/null | head -n 1 || true)
+              if [ -n "$found" ]; then
+                vsdevcmd=$found
+                break
+              fi
+            done
+            if [ -z "$vsdevcmd" ]; then
+              echo "VsDevCmd.bat not found" >&2
+              exit 1
+            fi
+            echo "using $vsdevcmd"
+            tmp=$(mktemp)
+            vsdevcmd_win=$(cygpath -w "$vsdevcmd")
+            # Редирект делает bash, поэтому файл — unix-путь, не C:\...
+            MSYS_NO_PATHCONV=1 cmd.exe //c "call \"$vsdevcmd_win\" -no_logo -arch=amd64 && set" > "$tmp"
+            envfile="$HOME/.msvc-env.sh"
+            : > "$envfile"
+            old_path="$PATH"
+            while IFS= read -r line || [ -n "$line" ]; do
+              line=${line%$'\r'}
+              case "$line" in
+                *=*) ;;
+                *) continue ;;
+              esac
+              key=${line%%=*}
+              value=${line#*=}
+              case "$key" in
+                PATH)
+                  set -f
+                  old_ifs=$IFS
+                  IFS=';'
+                  parts=($value)
+                  IFS=$old_ifs
+                  set +f
+                  converted=""
+                  for p in "${parts[@]}"; do
+                    [ -z "$p" ] && continue
+                    u=$(cygpath -u "$p" 2>/dev/null || true)
+                    [ -n "$u" ] || continue
+                    converted="${converted:+$converted:}$u"
+                  done
+                  printf 'export PATH="%s:%s"\n' "$old_path" "$converted" >> "$envfile"
+                  ;;
+                HOME|USER|USERNAME|PWD|OLDPWD|SHELL|BASH_ENV|TERM|TMP|TEMP|TMPDIR|COMSPEC|SYSTEMROOT|WINDIR|PROMPT)
+                  ;;
+                *[!A-Za-z0-9_]*)
+                  ;;
+                *)
+                  value_esc=${value//\\/\\\\}
+                  value_esc=${value_esc//\"/\\\"}
+                  printf 'export %s="%s"\n' "$key" "$value_esc" >> "$envfile"
+                  ;;
+              esac
+            done < "$tmp"
+            echo "source \"$envfile\"" >> "$BASH_ENV"
+            # shellcheck disable=SC1090
+            source "$envfile"
+            command -v link.exe >/dev/null
+            echo "link: $(command -v link.exe)"
+
+  publish-draft-release:
+    parameters:
+      bundle_dir:
+        type: string
+    steps:
+      - run:
+          name: Publish draft GitHub release
+          command: |
+            set -euo pipefail
+            if [ -z "${GITHUB_TOKEN:-}" ]; then
+              echo "GITHUB_TOKEN is not set. Add a PAT with contents:write to the CircleCI project." >&2
+              exit 1
+            fi
+            if ! command -v gh >/dev/null 2>&1; then
+              case "$(uname -s)" in
+                Linux)
+                  sudo apt-get update
+                  sudo apt-get install -y gh
+                  ;;
+                Darwin)
+                  brew install gh
+                  ;;
+                MINGW*|MSYS*|CYGWIN*)
+                  choco_cmd=$(command -v choco || true)
+                  if [ -z "$choco_cmd" ] && [ -x "/c/ProgramData/chocolatey/bin/choco.exe" ]; then
+                    choco_cmd="/c/ProgramData/chocolatey/bin/choco.exe"
+                  fi
+                  if [ -z "$choco_cmd" ]; then
+                    echo "chocolatey not found; cannot install gh" >&2
+                    exit 1
+                  fi
+                  "$choco_cmd" install gh --yes --no-progress
+                  export PATH="$PATH:/c/Program Files/GitHub CLI"
+                  ;;
+                *)
+                  echo "cannot install gh on $(uname -s)" >&2
+                  exit 1
+                  ;;
+              esac
+            fi
+            command -v gh >/dev/null
+            export GH_TOKEN="$GITHUB_TOKEN"
+            export GH_PROMPT_DISABLED=1
+            repo="${CIRCLE_PROJECT_USERNAME}/${CIRCLE_PROJECT_REPONAME}"
+            tag="$CIRCLE_TAG"
+            title="i-coder ${tag}"
+            created=0
+            for attempt in 1 2 3 4 5 6 7 8; do
+              if gh release view "$tag" --repo "$repo" >/dev/null 2>&1; then
+                created=1
+                break
+              fi
+              if gh release create "$tag" --repo "$repo" --draft --title "$title" --notes ""; then
+                created=1
+                break
+              fi
+              sleep "$attempt"
+            done
+            if [ "$created" -ne 1 ]; then
+              echo "could not create or see release $tag" >&2
+              exit 1
+            fi
+            bundle="<< parameters.bundle_dir >>"
+            if [ ! -d "$bundle" ]; then
+              echo "bundle dir not found: $bundle" >&2
+              exit 1
+            fi
+            finder=find
+            [ -x /usr/bin/find ] && finder=/usr/bin/find
+            echo "bundle contents:"
+            "$finder" "$bundle" -type f -print
+            files=$("$finder" "$bundle" -type f \( -name '*.AppImage' -o -name '*.dmg' -o -name '*-setup.exe' \))
+            if [ -z "$files" ]; then
+              echo "no installers in $bundle" >&2
+              exit 1
+            fi
+            echo "$files" | while IFS= read -r file; do
+              [ -n "$file" ] || continue
+              upload="$file"
+              case "$(uname -s)" in
+                MINGW*|MSYS*|CYGWIN*) upload=$(cygpath -w "$file") ;;
+              esac
+              echo "upload $upload"
+              gh release upload "$tag" "$upload" --repo "$repo" --clobber
+            done
+
+jobs:
+  build-linux-appimage:
+    machine:
+      image: ubuntu-2404:current
+    resource_class: large
+    steps:
+      - checkout
+      - install-node
+      - install-linux-packages
+      - install-rust
+      - install-frontend
+      - set-version-from-tag
+      - run:
+          name: Build AppImage
+          no_output_timeout: 40m
+          environment:
+            VITE_API_BASE: https://i-coder.ru
+            # linuxdeploy и appimagetool сами являются AppImage; на раннере нет /dev/fuse
+            APPIMAGE_EXTRACT_AND_RUN: "1"
+          command: npm run tauri -- build --bundles appimage
+      - store_artifacts:
+          path: src-tauri/target/release/bundle/appimage
+          destination: appimage
+      - publish-draft-release:
+          bundle_dir: src-tauri/target/release/bundle/appimage
+
+  build-macos:
+    parameters:
+      target:
+        type: enum
+        enum: ["aarch64-apple-darwin", "x86_64-apple-darwin"]
+    macos:
+      xcode: "16.4.0"
+    resource_class: m4pro.medium
+    steps:
+      - checkout
+      - install-node
+      - install-rust:
+          targets: "<< parameters.target >>"
+      - install-frontend
+      - set-version-from-tag
+      - run:
+          name: Build macOS DMG
+          no_output_timeout: 40m
+          environment:
+            VITE_API_BASE: https://i-coder.ru
+          command: npm run tauri -- build --target "<< parameters.target >>"
+      - store_artifacts:
+          path: "src-tauri/target/<< parameters.target >>/release/bundle/dmg"
+          destination: "<< parameters.target >>"
+      - publish-draft-release:
+          bundle_dir: "src-tauri/target/<< parameters.target >>/release/bundle/dmg"
+
+  build-windows:
+    resource_class: windows.medium
+    machine:
+      image: windows-server-2022-gui:current
+      # Git for Windows. Общие шаги — bash, не PowerShell.
+      shell: bash.exe
+    steps:
+      - checkout
+      - install-node
+      - install-rust
+      - load-msvc
+      - install-frontend
+      - set-version-from-tag
+      - run:
+          name: Build NSIS installer
+          no_output_timeout: 40m
+          environment:
+            VITE_API_BASE: https://i-coder.ru
+          command: npm run tauri -- build --bundles nsis
+      - store_artifacts:
+          path: src-tauri/target/release/bundle/nsis
+          destination: nsis
+      - publish-draft-release:
+          bundle_dir: src-tauri/target/release/bundle/nsis
+
+workflows:
+  desktop:
+    jobs:
+      - build-linux-appimage:
+          filters: &desktop-tag-filters
+            tags:
+              only: /^desktop-v.*/
+            branches:
+              ignore: /.*/
+      - build-macos:
+          name: build-macos-arm
+          target: aarch64-apple-darwin
+          filters: *desktop-tag-filters
+      - build-macos:
+          name: build-macos-intel
+          target: x86_64-apple-darwin
+          filters: *desktop-tag-filters
+      - build-windows:
+          filters: *desktop-tag-filters

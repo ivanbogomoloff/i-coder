@@ -1,0 +1,153 @@
+import type { ChatMessage } from '../types';
+import { formatChatErrorCode, providerChatErrorShowsCode } from '../llm/client';
+import { formatAskAnswersForCopy } from '../chat/answer-options';
+import { hasDoneTag, parseDisplaySegments } from './display-segments';
+import { stripCodeIndexBlocks } from './code-index-block';
+
+/** Tool names that are agent loop feedback, not user-facing tool results. */
+export const INTERNAL_TOOL_NAMES = new Set([
+  'nudge',
+  'plan_write_blocked',
+  'plan_create_missing',
+  'write_fail_recovery',
+]);
+
+export type DisplayGroup =
+  | { type: 'single'; message: ChatMessage }
+  | { type: 'answer'; messages: ChatMessage[]; streamAttached?: boolean; unfinished?: boolean };
+
+export function isFinalAssistantMessage(m: ChatMessage): boolean {
+  return m.role === 'assistant' && (!!m.final || hasDoneTag(m.content));
+}
+
+export function isInternalToolMessage(m: ChatMessage): boolean {
+  return m.role === 'tool' && !!m.toolName && INTERNAL_TOOL_NAMES.has(m.toolName);
+}
+
+function turnHasActivity(turn: ChatMessage[]): boolean {
+  for (const message of turn) {
+    if (message.role === 'tool' && !isInternalToolMessage(message)) return true;
+    if (message.role !== 'assistant') continue;
+    if (parseDisplaySegments(message.content).some((segment) => segment.kind === 'action')) return true;
+  }
+  return false;
+}
+
+/**
+ * Group chat history for UI: when a user→assistant/tool turn contains a
+ * final (<done />) assistant reply, collapse that turn into one answer card.
+ * A following error keeps the unfinished turn as one activity card.
+ * Internal tool feedback (nudges, plan corrections) stays as separate singles.
+ *
+ * @param streamIsFinal — when true and the last turn has no done yet, treat
+ *   trailing assistant/tool steps as part of the streaming final answer card.
+ */
+export function groupMessagesForDisplay(
+  messages: ChatMessage[],
+  streamIsFinal = false,
+): DisplayGroup[] {
+  const groups: DisplayGroup[] = [];
+  let i = 0;
+
+  while (i < messages.length) {
+    const m = messages[i];
+
+    if (m.role === 'user' || m.role === 'error' || m.role === 'system') {
+      groups.push({ type: 'single', message: m });
+      i++;
+      continue;
+    }
+
+    if (isInternalToolMessage(m)) {
+      groups.push({ type: 'single', message: m });
+      i++;
+      continue;
+    }
+
+    // Collect a turn of assistant + non-internal tool messages.
+    const turn: ChatMessage[] = [];
+    while (i < messages.length) {
+      const cur = messages[i];
+      if (cur.role === 'user' || cur.role === 'error' || cur.role === 'system') break;
+      if (isInternalToolMessage(cur)) break;
+      if (cur.role === 'assistant' || cur.role === 'tool') {
+        turn.push(cur);
+        i++;
+        continue;
+      }
+      break;
+    }
+
+    if (!turn.length) continue;
+
+    const hasFinal = turn.some(isFinalAssistantMessage);
+    const next = messages[i];
+    const errorStop = next?.role === 'error';
+    const isLastTurn = i >= messages.length;
+    const attachStream = streamIsFinal && isLastTurn && !hasFinal;
+
+    if (!hasFinal && errorStop && turnHasActivity(turn)) {
+      groups.push({ type: 'answer', messages: turn, unfinished: true });
+    } else if (hasFinal || attachStream) {
+      groups.push({
+        type: 'answer',
+        messages: turn,
+        ...(attachStream ? { streamAttached: true } : {}),
+      });
+    } else {
+      for (const msg of turn) {
+        groups.push({ type: 'single', message: msg });
+      }
+    }
+  }
+
+  return groups;
+}
+
+/** Text for clipboard: one "ответ:" block for answer groups. */
+export function formatHistoryFromGroups(
+  groups: DisplayGroup[],
+  toolLabel: (name?: string, content?: string) => string,
+): string {
+  return groups
+    .map((g) => {
+      if (g.type === 'single') {
+        return formatSingleMessage(g.message, toolLabel);
+      }
+      const body = g.messages
+        .map((m) => formatMessageBody(m, toolLabel))
+        .filter(Boolean)
+        .join('\n\n');
+      return `ответ:\n${body}`;
+    })
+    .filter(Boolean)
+    .join('\n\n');
+}
+
+function formatSingleMessage(
+  m: ChatMessage,
+  toolLabel: (name?: string, content?: string) => string,
+): string {
+  if (m.role === 'user') return `Вы:\n${m.displayContent ?? stripCodeIndexBlocks(m.content)}`;
+  if (m.role === 'error') {
+    const body = providerChatErrorShowsCode(m)
+      ? `${formatChatErrorCode(m.errorTraceId)}\n${m.content}`
+      : m.content;
+    return `Ошибка:\n${body}`;
+  }
+  if (m.role === 'tool') return `${toolLabel(m.toolName, m.content)}:\n${m.content}`;
+  if (m.role === 'assistant') {
+    const label = isFinalAssistantMessage(m) ? 'ответ' : 'ИИ кодер';
+    return `${label}:\n${formatAskAnswersForCopy(m.content)}`;
+  }
+  return `${m.role}:\n${m.content}`;
+}
+
+function formatMessageBody(
+  m: ChatMessage,
+  toolLabel: (name?: string, content?: string) => string,
+): string {
+  if (m.role === 'tool') return `${toolLabel(m.toolName, m.content)}:\n${m.content}`;
+  if (m.role === 'assistant') return formatAskAnswersForCopy(m.content);
+  return m.content;
+}

@@ -1,0 +1,257 @@
+import { get, writable } from 'svelte/store';
+import { tr } from '../i18n';
+import { closeFileTab, openFiles, syncOpenFileFromDisk } from '../fs/editor';
+import { ui } from '../stores/app';
+import { COMPARE_TAB } from './compare-id';
+import { clearCommitDiffs } from './commit-diff';
+import { isCommitDiffTab } from './commit-diff-id';
+import { COMMIT_SEARCH_TAB } from './commit-search-id';
+import { getWorkspace } from '../fs/store';
+import { isDesktop } from '../platform/detect';
+import { isoGit, resetIsoGitCache } from './iso';
+import { nativeGit, nativeGitAvailable } from './native';
+import {
+  GIT_INDEX_OID,
+  GIT_WORKTREE_OID,
+  useNativeGit,
+  type GitAuthor,
+  type GitBackend,
+  type GitBranches,
+  type GitCompareResult,
+  type GitFileStat,
+  type GitLineLog,
+  type GitLogEntry,
+  type GitWorktreeScope,
+} from './backend';
+import { lineChangeCounts } from './line-diff';
+
+export type { GitBranches, GitCompareResult, GitFileStat, GitLineLog, GitLogEntry } from './backend';
+
+export type GitHistoryTarget =
+  | { kind: 'file'; path: string }
+  | { kind: 'line'; path: string; line: number };
+
+/** Blob по commit oid: содержимое неизменяемо, кешируем без инвалидации. */
+const BLOB_CACHE_LIMIT = 300;
+const blobCache = new Map<string, Promise<string>>();
+
+export const hasGitStore = writable(false);
+/** Increments when HEAD may have moved, so editors reload the git baseline. */
+export const gitBaselineRevision = writable(0);
+export const stagedPathsStore = writable<Set<string>>(new Set());
+export const gitHistoryTarget = writable<GitHistoryTarget | null>(null);
+export const currentBranchStore = writable<string | null>(null);
+
+let branchToken = 0;
+
+export function refreshCurrentBranch(): void {
+  const token = ++branchToken;
+  void branches()
+    .then((info) => {
+      if (token !== branchToken) return;
+      const name = info.current.trim();
+      currentBranchStore.set(name || null);
+    })
+    .catch(() => {
+      if (token !== branchToken) return;
+      currentBranchStore.set(null);
+    });
+}
+
+export function resetGitState() {
+  branchToken += 1;
+  hasGitStore.set(false);
+  stagedPathsStore.set(new Set());
+  gitHistoryTarget.set(null);
+  currentBranchStore.set(null);
+  resetIsoGitCache();
+  blobCache.clear();
+  void import('./compare').then((mod) => mod.clearCompare());
+  void import('./merge/conflict-store').then((mod) => mod.closeMergeResolver());
+  clearCommitDiffs();
+  const tabs = get(ui);
+  const open = [...tabs.openTabs, ...(tabs.split?.tabs ?? [])];
+  for (const path of open) {
+    if (path === COMPARE_TAB || path === COMMIT_SEARCH_TAB || isCommitDiffTab(path)) closeFileTab(path);
+  }
+}
+
+export function openGitHistory(path: string) {
+  gitHistoryTarget.set({ kind: 'file', path });
+}
+
+export function openGitLineHistory(path: string, line: number) {
+  gitHistoryTarget.set({ kind: 'line', path, line });
+}
+
+export function closeGitHistory() {
+  gitHistoryTarget.set(null);
+}
+
+async function backend(): Promise<GitBackend> {
+  const project = getWorkspace();
+  if (!project) throw new Error(tr('modules.common.projectNotOpen'));
+  const desktop = isDesktop();
+  const gitAvailable =
+    desktop && project.backend === 'native' && project.rootPath ? await nativeGitAvailable() : false;
+  if (
+    useNativeGit({
+      desktop,
+      backend: project.backend,
+      rootPath: project.rootPath,
+      gitAvailable,
+    }) &&
+    project.rootPath
+  ) {
+    return nativeGit(project.rootPath);
+  }
+  return isoGit();
+}
+
+export async function detectRepo(): Promise<boolean> {
+  const project = getWorkspace();
+  if (!project) {
+    resetGitState();
+    return false;
+  }
+  try {
+    const ok = await project.exists('.git');
+    hasGitStore.set(ok);
+    if (!ok) {
+      branchToken += 1;
+      stagedPathsStore.set(new Set());
+      currentBranchStore.set(null);
+      resetIsoGitCache();
+    } else {
+      refreshCurrentBranch();
+    }
+    return ok;
+  } catch {
+    hasGitStore.set(false);
+    currentBranchStore.set(null);
+    return false;
+  }
+}
+
+export async function logFile(filepath: string, depth: number): Promise<GitLogEntry[]> {
+  const git = await backend();
+  return git.logFile(filepath, depth);
+}
+
+export async function logLine(filepath: string, line: number, depth: number): Promise<GitLineLog> {
+  const git = await backend();
+  return git.logLine(filepath, line, depth);
+}
+
+function readWorktreeText(filepath: string): Promise<string> {
+  const open = get(openFiles).find((file) => file.path === filepath);
+  if (open) return Promise.resolve(open.content);
+  const fs = getWorkspace();
+  if (!fs) return Promise.resolve('');
+  return fs.readFile(filepath).catch(() => '');
+}
+
+export function blobText(oid: string, filepath: string): Promise<string> {
+  if (!oid) return Promise.resolve('');
+  if (oid === GIT_WORKTREE_OID) return readWorktreeText(filepath);
+  if (oid === GIT_INDEX_OID) return backend().then((git) => git.indexText(filepath));
+  const key = `${oid}\0${filepath}`;
+  const hit = blobCache.get(key);
+  if (hit) {
+    // LRU: переставляем в конец.
+    blobCache.delete(key);
+    blobCache.set(key, hit);
+    return hit;
+  }
+  const pending = backend().then((git) => git.blobText(oid, filepath));
+  blobCache.set(key, pending);
+  if (blobCache.size > BLOB_CACHE_LIMIT) {
+    const oldest = blobCache.keys().next().value;
+    if (oldest !== undefined) blobCache.delete(oldest);
+  }
+  // Ошибки не кешируем, чтобы повторный вызов сделал новую попытку.
+  pending.catch(() => {
+    if (blobCache.get(key) === pending) blobCache.delete(key);
+  });
+  return pending;
+}
+
+/** ± и binary для одного файла между двумя коммитами. Читает только этот файл. */
+export async function compareFileCounts(
+  baseOid: string,
+  headOid: string,
+  filepath: string,
+): Promise<GitFileStat> {
+  const [before, after] = await Promise.all([
+    baseOid ? blobText(baseOid, filepath) : Promise.resolve(''),
+    blobText(headOid, filepath),
+  ]);
+  return { path: filepath, ...lineChangeCounts(before, after) };
+}
+
+export async function branches(): Promise<GitBranches> {
+  const git = await backend();
+  return git.branches();
+}
+
+export async function compareBranches(source: string, target: string): Promise<GitCompareResult> {
+  const git = await backend();
+  return git.compareBranches(source, target);
+}
+
+export async function compareCommit(oid: string, parent: string | null): Promise<GitCompareResult> {
+  const git = await backend();
+  return git.compareCommit(oid, parent);
+}
+
+export async function compareWorktree(scope: GitWorktreeScope): Promise<GitCompareResult> {
+  const git = await backend();
+  return git.compareWorktree(scope);
+}
+
+export async function searchCommits(query: string, depth: number): Promise<GitLogEntry[]> {
+  const git = await backend();
+  return git.searchCommits(query, depth);
+}
+
+export async function headOid(): Promise<string> {
+  const git = await backend();
+  return git.headOid();
+}
+
+export async function revertFile(filepath: string): Promise<void> {
+  const git = await backend();
+  await git.checkoutFile(filepath);
+  await syncOpenFileFromDisk(filepath);
+  await refreshStagedPaths();
+}
+
+function bumpGitBaseline(): void {
+  gitBaselineRevision.update((n) => n + 1);
+}
+
+export async function refreshStagedPaths(): Promise<void> {
+  if (!get(hasGitStore)) {
+    stagedPathsStore.set(new Set());
+    return;
+  }
+  try {
+    const git = await backend();
+    stagedPathsStore.set(new Set(await git.stagedPaths()));
+  } catch {
+    stagedPathsStore.set(new Set());
+  }
+  bumpGitBaseline();
+}
+
+export async function addFile(filepath: string): Promise<void> {
+  const git = await backend();
+  await git.addFile(filepath);
+}
+
+export async function commitHead(message: string, author: GitAuthor): Promise<string> {
+  const git = await backend();
+  const oid = await git.commitHead(message, author);
+  bumpGitBaseline();
+  return oid;
+}

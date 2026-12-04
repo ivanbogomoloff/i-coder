@@ -1,0 +1,266 @@
+import { describe, expect, it } from 'vitest';
+import type { ChatMessage } from '../types';
+import {
+  formatHistoryFromGroups,
+  groupMessagesForDisplay,
+  isFinalAssistantMessage,
+} from './chat-groups';
+
+function msg(
+  partial: Pick<ChatMessage, 'role' | 'content'> &
+    Partial<Omit<ChatMessage, 'role' | 'content' | 'id' | 'createdAt'>>,
+): ChatMessage {
+  return {
+    id: partial.id ?? crypto.randomUUID(),
+    createdAt: partial.createdAt ?? Date.now(),
+    ...partial,
+  };
+}
+
+describe('isFinalAssistantMessage', () => {
+  it('detects final flag and done tag', () => {
+    expect(
+      isFinalAssistantMessage(msg({ role: 'assistant', content: 'ok', final: true })),
+    ).toBe(true);
+    expect(
+      isFinalAssistantMessage(msg({ role: 'assistant', content: 'Done.\n<done />' })),
+    ).toBe(true);
+    expect(isFinalAssistantMessage(msg({ role: 'assistant', content: 'working' }))).toBe(
+      false,
+    );
+  });
+});
+
+describe('groupMessagesForDisplay', () => {
+  it('keeps incomplete agent turn as separate cards', () => {
+    const messages = [
+      msg({ role: 'user', content: 'Add about page' }),
+      msg({
+        role: 'assistant',
+        content: '<thought>Read routes.</thought>\n<read_file path="src/App.php"/>',
+      }),
+      msg({ role: 'tool', toolName: 'read_file', content: 'RESULT read_file…' }),
+      msg({
+        role: 'assistant',
+        content: '<thought>Edit routes.</thought>\n<edit_file path="src/App.php">…</edit_file>',
+      }),
+    ];
+
+    const groups = groupMessagesForDisplay(messages);
+    expect(groups.map((g) => g.type)).toEqual([
+      'single',
+      'single',
+      'single',
+      'single',
+    ]);
+    expect(groups.every((g) => g.type === 'single')).toBe(true);
+  });
+
+  it('collapses a finished turn into one answer group including prior tools', () => {
+    const messages = [
+      msg({ role: 'user', content: 'Add about page' }),
+      msg({
+        role: 'assistant',
+        content: '<thought>Read.</thought>\n<read_file path="src/App.php"/>',
+      }),
+      msg({ role: 'tool', toolName: 'read_file', content: 'RESULT read_file' }),
+      msg({
+        role: 'assistant',
+        content:
+          '<thought>Done.</thought>\nБыла добавлена страница.\n<edit_file path="src/App.php">x</edit_file>\n<done />',
+        final: true,
+      }),
+      msg({ role: 'tool', toolName: 'edit_file', content: 'RESULT edit_file' }),
+    ];
+
+    const groups = groupMessagesForDisplay(messages);
+    expect(groups).toHaveLength(2);
+    expect(groups[0]).toMatchObject({ type: 'single' });
+    expect(groups[1].type).toBe('answer');
+    if (groups[1].type === 'answer') {
+      expect(groups[1].messages.map((m) => m.role)).toEqual([
+        'assistant',
+        'tool',
+        'assistant',
+        'tool',
+      ]);
+      expect(groups[1].messages[3].toolName).toBe('edit_file');
+    }
+  });
+
+  it('leaves internal tool messages outside the answer group', () => {
+    const messages = [
+      msg({ role: 'user', content: 'task' }),
+      msg({
+        role: 'assistant',
+        content: '<thought>…</thought>\ntext\n<done />',
+        final: true,
+      }),
+      msg({ role: 'tool', toolName: 'nudge', content: 'Continue with <done />' }),
+      msg({ role: 'user', content: 'next' }),
+    ];
+
+    // nudge after done should not join answer — but wait: after done, is nudge part of same turn?
+    // Plan: internal tools are never in answer cards. They break the turn collection.
+    // Order: user, [assistant final], nudge (single), user
+    // But tool after final assistant: if we collect turn including tools until user/error/internal...
+    // Actually: when we hit nudge we break BEFORE including it. So answer = [assistant], then nudge single.
+
+    const groups = groupMessagesForDisplay(messages);
+    expect(groups.map((g) => g.type)).toEqual(['single', 'answer', 'single', 'single']);
+    if (groups[1].type === 'answer') {
+      expect(groups[1].messages).toHaveLength(1);
+      expect(groups[1].messages[0].role).toBe('assistant');
+    }
+    if (groups[2].type === 'single') {
+      expect(groups[2].message.toolName).toBe('nudge');
+    }
+  });
+
+  it('attaches incomplete last turn to answer when stream is final', () => {
+    const messages = [
+      msg({ role: 'user', content: 'Add about' }),
+      msg({
+        role: 'assistant',
+        content: '<read_file path="src/App.php"/>',
+      }),
+      msg({ role: 'tool', toolName: 'read_file', content: 'RESULT' }),
+    ];
+
+    const without = groupMessagesForDisplay(messages, false);
+    expect(without.filter((g) => g.type === 'answer')).toHaveLength(0);
+
+    const withStream = groupMessagesForDisplay(messages, true);
+    expect(withStream).toHaveLength(2);
+    expect(withStream[1].type).toBe('answer');
+    if (withStream[1].type === 'answer') {
+      expect(withStream[1].streamAttached).toBe(true);
+      expect(withStream[1].messages).toHaveLength(2);
+    }
+  });
+
+  it('does not attach earlier completed turns when stream is final', () => {
+    const messages = [
+      msg({ role: 'user', content: 'first' }),
+      msg({
+        role: 'assistant',
+        content: 'ok\n<done />',
+        final: true,
+      }),
+      msg({ role: 'user', content: 'second' }),
+      msg({
+        role: 'assistant',
+        content: '<read_file path="a"/>',
+      }),
+    ];
+
+    const groups = groupMessagesForDisplay(messages, true);
+    expect(groups.map((g) => g.type)).toEqual(['single', 'answer', 'single', 'answer']);
+    if (groups[3].type === 'answer') {
+      expect(groups[3].streamAttached).toBe(true);
+    }
+  });
+
+  it('starts a new answer after user message', () => {
+    const messages = [
+      msg({ role: 'user', content: 'a' }),
+      msg({ role: 'assistant', content: 'done a\n<done />', final: true }),
+      msg({ role: 'user', content: 'b' }),
+      msg({ role: 'assistant', content: 'done b\n<done />', final: true }),
+    ];
+    const groups = groupMessagesForDisplay(messages);
+    expect(groups.map((g) => g.type)).toEqual(['single', 'answer', 'single', 'answer']);
+  });
+
+  it('keeps the unfinished turn before a step-limit error as one activity card', () => {
+    const messages = [
+      msg({ role: 'user', content: 'Add about page' }),
+      msg({
+        role: 'assistant',
+        content: '<thought>Read routes.</thought>\n<read_file path="src/App.php"/>',
+      }),
+      msg({ role: 'tool', toolName: 'read_file', content: 'Error: missing src/App.php' }),
+      msg({
+        role: 'error',
+        content: '😕 Лимит шагов исчерпан (2 из 12), ответ не завершён.',
+        stepLimit: true,
+      }),
+    ];
+
+    const groups = groupMessagesForDisplay(messages);
+    expect(groups.map((g) => g.type)).toEqual(['single', 'answer', 'single']);
+    if (groups[1].type === 'answer') {
+      expect(groups[1].unfinished).toBe(true);
+      expect(groups[1].messages.map((m) => m.role)).toEqual(['assistant', 'tool']);
+    }
+  });
+
+  it('leaves a thought-only turn split when the step limit stops the run', () => {
+    const messages = [
+      msg({ role: 'user', content: 'task' }),
+      msg({ role: 'assistant', content: '<thought>Ещё думаю.</thought>' }),
+      msg({ role: 'error', content: 'стоп', stepLimit: true }),
+    ];
+    const groups = groupMessagesForDisplay(messages);
+    expect(groups.map((g) => g.type)).toEqual(['single', 'single', 'single']);
+  });
+
+  it('keeps the unfinished turn before a network error as one activity card', () => {
+    const messages = [
+      msg({ role: 'user', content: 'task' }),
+      msg({ role: 'assistant', content: '<read_file path="a.ts"/>' }),
+      msg({ role: 'tool', toolName: 'read_file', content: 'RESULT' }),
+      msg({
+        role: 'error',
+        content: 'Не удалось отправить запрос. Проверьте соединение и повторите.',
+        errorRetryable: true,
+      }),
+    ];
+    const groups = groupMessagesForDisplay(messages);
+    expect(groups.map((g) => g.type)).toEqual(['single', 'answer', 'single']);
+    if (groups[1].type === 'answer') {
+      expect(groups[1].unfinished).toBe(true);
+      expect(groups[1].messages.map((m) => m.role)).toEqual(['assistant', 'tool']);
+    }
+    if (groups[2].type === 'single') {
+      expect(groups[2].message.errorRetryable).toBe(true);
+    }
+  });
+});
+
+describe('formatHistoryFromGroups', () => {
+  it('labels answer group as ответ and includes tool results inside', () => {
+    const messages = [
+      msg({ role: 'user', content: 'Add about' }),
+      msg({
+        role: 'assistant',
+        content: 'Report\n<done />',
+        final: true,
+      }),
+      msg({ role: 'tool', toolName: 'edit_file', content: 'RESULT edit' }),
+    ];
+    const groups = groupMessagesForDisplay(messages);
+    const text = formatHistoryFromGroups(groups, (name) =>
+      name === 'edit_file' ? 'Изменил файл' : name ?? 'tool',
+    );
+    expect(text).toContain('Вы:\nAdd about');
+    expect(text).toContain('ответ:\nReport\n<done />');
+    expect(text).toContain('Изменил файл:\nRESULT edit');
+    expect(text).not.toMatch(/ИИ кодер/);
+  });
+
+  it('puts the error code under the error heading', () => {
+    const groups = groupMessagesForDisplay([
+      msg({
+        role: 'error',
+        content: '⏳ Слишком много запросов. Подождите немного и попробуйте снова.',
+        errorStatus: 429,
+        errorTraceId: 'tid-429',
+      }),
+    ]);
+    const text = formatHistoryFromGroups(groups, (name) => name ?? 'tool');
+    expect(text).toBe(
+      'Ошибка:\nКод ошибки: tid-429\n⏳ Слишком много запросов. Подождите немного и попробуйте снова.',
+    );
+  });
+});

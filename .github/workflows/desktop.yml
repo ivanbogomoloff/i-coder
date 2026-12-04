@@ -1,0 +1,77 @@
+# Тег desktop-v* → draft GitHub Release (macOS arm/intel, Linux AppImage, Windows NSIS).
+# Тот же релиз собирает .circleci/config.yml. На один тег должен быть включён только один из двух.
+name: desktop
+
+on:
+  push:
+    tags:
+      - "desktop-v*"
+
+jobs:
+  build:
+    permissions:
+      contents: write
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # macos-latest — Apple Silicon; x86_64 собирается кросс-компиляцией тем же SDK.
+          - name: macos-apple-silicon
+            os: macos-latest
+            args: --target aarch64-apple-darwin
+          - name: macos-intel
+            os: macos-latest
+            args: --target x86_64-apple-darwin
+          - name: linux-appimage
+            os: ubuntu-24.04
+            args: --bundles appimage
+          - name: windows
+            os: windows-latest
+            args: --bundles nsis
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Linux system packages
+        if: matrix.os == 'ubuntu-24.04'
+        run: |
+          sudo apt-get update
+          # libwebkit2gtk-4.1 — SONAME API (с WebKitGTK 2.42). Версию не пиним:
+          # раннер ubuntu-24.04 ставит текущий пакет из архива (база 2.44.0,
+          # updates/security на ноябрь 2026 — 2.52.6). AppImage библиотеку не
+          # кладёт внутрь: у пользователя грузится системный libwebkit2gtk-4.1-0,
+          # то есть движок не старше 2.42 (Popover API есть).
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf file squashfs-tools
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ startsWith(matrix.os, 'macos') && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      - name: Frontend dependencies
+        run: npm ci
+
+      - name: Version from tag
+        env:
+          DESKTOP_TAG: ${{ github.ref_name }}
+        run: node scripts/desktop-set-version-from-tag.mjs
+
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VITE_API_BASE: https://i-coder.ru
+          # linuxdeploy и appimagetool сами являются AppImage; на раннере нет /dev/fuse
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        with:
+          projectPath: .
+          tagName: ${{ github.ref_name }}
+          releaseName: i-coder ${{ github.ref_name }}
+          releaseDraft: true
+          prerelease: false
+          args: ${{ matrix.args }}

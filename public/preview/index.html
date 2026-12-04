@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Предпросмотр</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: #0d1117;
+        color: #e6edf3;
+        font: 15px/1.5 system-ui, sans-serif;
+      }
+      main {
+        height: 100%;
+        display: grid;
+        place-items: center;
+        padding: 1.5rem;
+        text-align: center;
+      }
+      p {
+        margin: 0;
+        max-width: 28rem;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <p id="status">Загрузка предпросмотра…</p>
+    </main>
+    <script>
+      const statusEl = document.getElementById('status');
+
+      function show(text) {
+        statusEl.textContent = text;
+      }
+
+      function isPreviewUrl(url) {
+        if (typeof url !== 'string' || !url.startsWith('/preview/fs/s/') || url.includes('://') || url.includes('\\')) {
+          return false;
+        }
+        const path = url.split('?')[0].split('#')[0];
+        const parts = path.split('/');
+        return parts.every((part) => part !== '.' && part !== '..') && path.length > '/preview/fs/s/'.length;
+      }
+
+      if (!window.opener) {
+        show('Откройте HTML-файл из дерева проекта.');
+      } else if (!('serviceWorker' in navigator)) {
+        show('Предпросмотр HTML доступен в Chromium.');
+      } else {
+        function waitForWorker(reg) {
+          const worker = reg.installing || reg.waiting || reg.active;
+          if (!worker) return Promise.reject(new Error('Service worker не установлен'));
+          return new Promise((resolve, reject) => {
+            const check = () => {
+              if (worker.state === 'activated') resolve(worker);
+              else if (worker.state === 'redundant') reject(new Error('Service worker отклонён'));
+            };
+            worker.addEventListener('statechange', check);
+            check();
+          });
+        }
+
+        const workerReady = navigator.serviceWorker
+          .register('/preview/sw.js', { scope: '/preview/fs/', updateViaCache: 'none' })
+          .then(waitForWorker);
+
+        window.addEventListener('message', (event) => {
+          if (event.origin !== location.origin || event.source !== window.opener) return;
+          const data = event.data;
+          if (!data || data.type !== 'launch') return;
+          if (typeof data.sessionId !== 'string' || !isPreviewUrl(data.url)) return;
+          void workerReady
+            .then(
+              (worker) =>
+                new Promise((resolve, reject) => {
+                  const channel = new MessageChannel();
+                  const timer = setTimeout(() => reject(new Error('Нет ответа от предпросмотра')), 10000);
+                  channel.port1.onmessage = () => {
+                    clearTimeout(timer);
+                    resolve();
+                  };
+                  worker.postMessage(
+                    {
+                      type: 'launch',
+                      sessionId: data.sessionId,
+                      rootHandle: data.rootHandle,
+                    },
+                    [channel.port2],
+                  );
+                }),
+            )
+            .then(() => {
+              location.replace(data.url);
+            })
+            .catch((err) => {
+              show(err instanceof Error ? err.message : 'Не удалось открыть предпросмотр');
+            });
+        });
+
+        workerReady
+          .then(() => {
+            window.opener.postMessage({ type: 'preview-ready' }, location.origin);
+          })
+          .catch((err) => {
+            show(err instanceof Error ? err.message : 'Не удалось запустить предпросмотр');
+          });
+      }
+    </script>
+  </body>
+</html>
