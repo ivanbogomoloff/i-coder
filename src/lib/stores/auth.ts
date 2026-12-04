@@ -8,6 +8,7 @@ import {
   readLocalOwner,
   writeLocalOwner,
 } from '../browser/user-data';
+import { enabled } from '../product/features';
 import {
   fetchOfferVersion,
   takePendingOfferAccept,
@@ -97,7 +98,15 @@ if (typeof window !== 'undefined') {
   });
 }
 
+/** Product accounts exist only when the client-product pack registered `profile`. */
+function skipWithoutProductAuth(): boolean {
+  if (enabled('profile')) return false;
+  authState.set({ status: 'anonymous', user: null, usage: null, plan: null });
+  return true;
+}
+
 export async function refreshAuth(): Promise<void> {
+  if (skipWithoutProductAuth()) return;
   authState.update((s) => ({ ...s, status: s.user ? 'authenticated' : 'loading' }));
   try {
     const me = await fetchMe();
@@ -156,6 +165,7 @@ export async function acceptCurrentOffer(): Promise<void> {
 
 /** Home page: call /api/auth/me only if a session was previously established in this browser. */
 export async function refreshAuthIfHadSession(): Promise<void> {
+  if (skipWithoutProductAuth()) return;
   if (!hasHadSession()) {
     authState.set({ status: 'anonymous', user: null, usage: null, plan: null });
     if (readLocalOwner() !== ANONYMOUS_OWNER) await syncBrowserOwner(null);
