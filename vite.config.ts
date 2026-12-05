@@ -215,13 +215,20 @@ function materializeProductPages(): Plugin {
   const write = () => {
     for (const page of ['payments', 'profile'] as const) {
       const src = resolve(productDir, page, 'index.html')
+      // Vite 8 joins script src with the page URL (/profile/), so ../../client-product
+      // collapses to filesystem /client-product. Keep the script inside the client root
+      // and import the real entry from a generated module, which resolves from the file.
       const html = readFileSync(src, 'utf8').replaceAll(
         `../src/${page}/main.ts`,
-        `../../client-product/src/${page}/main.ts`,
+        './main.ts',
       )
       const destDir = resolve(rootDir, page)
       mkdirSync(destDir, { recursive: true })
       writeFileSync(resolve(destDir, 'index.html'), html)
+      writeFileSync(
+        resolve(destDir, 'main.ts'),
+        `import '../../client-product/src/${page}/main.ts'\n`,
+      )
     }
   }
   write()
