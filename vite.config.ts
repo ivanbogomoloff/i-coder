@@ -11,6 +11,11 @@ const rootDir = dirname(fileURLToPath(import.meta.url))
 const productDir = resolve(rootDir, '../client-product')
 const productPublicDir = resolve(productDir, 'public')
 
+/** Vite ids use `/` even on Windows. */
+function vitePath(id: string): string {
+  return id.replaceAll('\\', '/')
+}
+
 /** Opt-in. Unset or anything other than `1` builds the OSS IDE. */
 function productBuildEnabled(): boolean {
   if (process.env.VITE_PRODUCT_I_CODER_RU !== '1') return false
@@ -47,8 +52,8 @@ function paymentsSeo(apply: ApplyPaymentsSeo): Plugin {
     transformIndexHtml: {
       order: 'pre',
       handler(html, ctx) {
-        const file = ctx.filename ?? ''
-        if (!file.endsWith(`${sep}payments${sep}index.html`)) return html
+        const file = vitePath(ctx.filename ?? '')
+        if (!file.endsWith('/payments/index.html')) return html
         return apply(html, readPaymentPackages())
       },
     },
@@ -194,11 +199,10 @@ function productPublicFile(urlPath: string): string | null {
 /** Bare imports in client-product resolve against the client package, not the sibling folder. */
 function resolveProductDeps(): Plugin {
   const from = resolve(rootDir, 'index.html')
-  const marker = `${sep}client-product${sep}`
   return {
     name: 'resolve-product-deps',
     async resolveId(source, importer, options) {
-      if (!importer || !importer.includes(marker)) return null
+      if (!importer || !vitePath(importer).includes('/client-product/')) return null
       if (
         source.startsWith('.') ||
         source.startsWith('/') ||
