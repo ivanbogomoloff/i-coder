@@ -351,6 +351,27 @@ describe('editor font', () => {
   });
 });
 
+describe('panel fonts', () => {
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it('defaults tree and chat to JetBrains Mono and keeps an explicit default', () => {
+    expect(defaultPersist().ui.chatFont).toBe('jetbrains-mono');
+    expect(defaultPersist().ui.treeFont).toBe('jetbrains-mono');
+
+    localStorage.setItem(
+      SETTINGS_KEY,
+      JSON.stringify({
+        ...defaultPersist(),
+        ui: { ...defaultPersist().ui, chatFont: 'default', treeFont: 'default' },
+      }),
+    );
+    expect(loadPersist().ui.chatFont).toBe('default');
+    expect(loadPersist().ui.treeFont).toBe('default');
+  });
+});
+
 describe('chat history limit', () => {
   afterEach(() => {
     localStorage.clear();
