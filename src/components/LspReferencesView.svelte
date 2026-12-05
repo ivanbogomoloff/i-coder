@@ -336,9 +336,9 @@ import { t } from '../lib/i18n';
     display: block;
     width: 100%;
     max-width: 100%;
-    font-family: var(--font-mono, ui-monospace, monospace);
-    font-size: 0.75rem;
-    line-height: 1.35;
+    font-family: var(--editor-font, var(--font-mono));
+    font-size: var(--editor-font-size, 13.5px);
+    line-height: var(--editor-line-height, 21px);
     color: var(--fg-muted);
     overflow-x: auto;
   }

@@ -7,6 +7,8 @@ import {
 } from '@codemirror/merge';
 import {
   closeSearchPanel,
+  findNext,
+  findPrevious,
   getSearchQuery,
   openSearchPanel,
   searchKeymap,
@@ -26,6 +28,7 @@ import {
 } from '@codemirror/view';
 import { langFor } from '../editor/languages';
 import { findWidget } from '../editor/find-widget';
+import { physicalModHandlers } from '../editor/physical-mod';
 import { normalizeEditorTheme, themeExtension, type EditorThemeId } from '../editor/themes';
 import type { DiffViewMode } from '../types';
 
@@ -169,7 +172,7 @@ const compareSearchHighlighter = ViewPlugin.fromClass(
   { decorations: (plugin) => plugin.decorations },
 );
 
-function searchExtension(): Extension {
+function searchExtension(): Extension[] {
   return [
     findWidget({
       scrollToMatch(range, view) {
@@ -178,6 +181,11 @@ function searchExtension(): Extension {
       },
     }),
     compareSearchHighlighter,
+    physicalModHandlers({
+      onKeyF: openSearchPanel,
+      onKeyG: findNext,
+      onShiftKeyG: findPrevious,
+    }),
     keymap.of([...searchKeymap]),
     EditorView.updateListener.of((update) => {
       if (!update.selectionSet) return;

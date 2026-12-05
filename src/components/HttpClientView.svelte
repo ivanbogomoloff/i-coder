@@ -11,7 +11,7 @@
   import { Compartment, EditorState } from '@codemirror/state';
   import { defaultKeymap, history, historyKeymap, indentLess, indentMore } from '@codemirror/commands';
   import { acceptCompletion, closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete';
-  import { searchKeymap } from '@codemirror/search';
+  import { findNext, findPrevious, openSearchPanel, searchKeymap } from '@codemirror/search';
   import { bracketMatching, codeFolding, foldGutter, foldKeymap } from '@codemirror/language';
   import { json } from '@codemirror/lang-json';
   import { CircleCheck, CircleX, Loader2, PanelLeftClose, PanelLeftOpen, Trash2 } from 'lucide-svelte';
@@ -22,6 +22,7 @@
   import { indentConfig, normalizeIndentType, normalizeTabSize } from '../lib/editor/indent';
   import { multiCaret } from '../lib/editor/multi-caret';
   import { findWidget } from '../lib/editor/find-widget';
+  import { physicalModHandlers } from '../lib/editor/physical-mod';
   import { indentFoldService } from '../lib/editor/fold';
   import {
     AI_COMPLETE_UNCONFIGURED,
@@ -471,6 +472,12 @@
             responseSearchExtension(),
             responseThemeCompartment.of(themeExtension(themeId)),
             responseLangCompartment.of(langExt),
+            physicalModHandlers({
+              onKeyF: () => {
+                focusResponseSearch();
+                return true;
+              },
+            }),
             keymap.of([
               {
                 key: 'Mod-f',
@@ -815,6 +822,11 @@
             { autocomplete: generateOffer },
           ]),
           httpRequestGutter(() => blocks, handlers),
+          physicalModHandlers({
+            onKeyF: openSearchPanel,
+            onKeyG: findNext,
+            onShiftKeyG: findPrevious,
+          }),
           keymap.of([
             {
               key: 'Mod-Enter',

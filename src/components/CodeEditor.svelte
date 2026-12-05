@@ -7,7 +7,7 @@
   import { get } from 'svelte/store';
   import { acceptCompletion, closeBrackets, closeBracketsKeymap, completionKeymap, nextSnippetField, prevSnippetField } from '@codemirror/autocomplete';
   import { bracketMatching, codeFolding, foldGutter, foldKeymap } from '@codemirror/language';
-  import { closeSearchPanel, searchKeymap } from '@codemirror/search';
+  import { closeSearchPanel, openSearchPanel, searchKeymap } from '@codemirror/search';
   import { openFiles, updateFileContent, saveEditorFile } from '../lib/fs/editor';
   import { dispatchExternalDocument } from '../lib/editor/external-doc';
   import { clampCaret, rememberCaret, type CaretPlace } from '../lib/editor/caret-memory';
@@ -20,6 +20,7 @@
   import { parseGotoLineQuery } from '../lib/editor/goto-line';
   import { expandLiveTemplate } from '../lib/editor/live-templates';
   import { findWidget } from '../lib/editor/find-widget';
+  import { physicalMod, physicalModHandlers } from '../lib/editor/physical-mod';
   import { langFor } from '../lib/editor/languages';
 import { frameworkPrefs } from '../lib/php/prefs';
   import { isPhpPath } from '../lib/php/navigate';
@@ -494,9 +495,9 @@ import { frameworkPrefs } from '../lib/php/prefs';
   }
 
   function isGotoShortcut(event: KeyboardEvent) {
-    if (event.defaultPrevented || event.repeat || event.shiftKey || event.altKey) return false;
-    if (!(event.metaKey || event.ctrlKey) || (event.metaKey && event.ctrlKey)) return false;
-    return event.code === 'KeyG' || event.key.toLowerCase() === 'g';
+    if (event.defaultPrevented) return false;
+    const hit = physicalMod(event);
+    return hit?.key === 'KeyG' && !hit.shift;
   }
 
   function formatJson() {
@@ -1064,6 +1065,13 @@ import { frameworkPrefs } from '../lib/php/prefs';
             { autocomplete: completeFromTree },
           ]),
           treeSitterExtension(filePath, () => toastHandler),
+          physicalModHandlers({
+            onKeyF: openSearchPanel,
+            onKeyG: () => {
+              void openGotoLine();
+              return true;
+            },
+          }),
           keymap.of([
             {
               key: 'Enter',

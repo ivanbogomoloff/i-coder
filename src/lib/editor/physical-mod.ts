@@ -1,0 +1,55 @@
+import { Prec, type Extension } from '@codemirror/state';
+import { EditorView, ViewPlugin, type Command } from '@codemirror/view';
+
+export type PhysicalModKey = 'KeyF' | 'KeyG';
+
+export type PhysicalModHit = {
+  key: PhysicalModKey;
+  shift: boolean;
+};
+
+/**
+ * Ctrl or Cmd, not both, and not Alt.
+ * `KeyF` / `KeyG` come from `event.code`, so the shortcut follows the physical key.
+ * When `code` is empty, Russian ЙЦУКЕН letters а and п stand in for F and G.
+ */
+export function physicalMod(event: KeyboardEvent): PhysicalModHit | null {
+  if (event.repeat || event.altKey || event.isComposing) return null;
+  if (!(event.metaKey || event.ctrlKey) || (event.metaKey && event.ctrlKey)) return null;
+  const shift = event.shiftKey;
+  if (event.code === 'KeyF' || event.code === 'KeyG') return { key: event.code, shift };
+  if (event.code) return null;
+  const key = event.key.toLowerCase();
+  if (key === 'а') return { key: 'KeyF', shift };
+  if (key === 'п') return { key: 'KeyG', shift };
+  return null;
+}
+
+/** Runs before CodeMirror keymaps, including the search panel, which matches `event.key`. */
+export function physicalModHandlers(handlers: {
+  onKeyF?: Command;
+  onKeyG?: Command;
+  onShiftKeyG?: Command;
+}): Extension {
+  return Prec.highest(
+    ViewPlugin.define((view) => {
+      const onKeyDown = (event: KeyboardEvent) => {
+        if (event.defaultPrevented) return;
+        const hit = physicalMod(event);
+        if (!hit) return;
+        const run =
+          hit.key === 'KeyF' ? (hit.shift ? undefined : handlers.onKeyF) : hit.shift ? handlers.onShiftKeyG : handlers.onKeyG;
+        if (!run) return;
+        event.preventDefault();
+        event.stopPropagation();
+        run(view);
+      };
+      view.dom.addEventListener('keydown', onKeyDown, true);
+      return {
+        destroy() {
+          view.dom.removeEventListener('keydown', onKeyDown, true);
+        },
+      };
+    }),
+  );
+}
