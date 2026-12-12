@@ -434,6 +434,8 @@ export type BuildSystemPromptOpts = {
   ru?: boolean;
   /** Use the standalone merge-conflict system prompt instead of the agent protocol. */
   conflictResolve?: boolean;
+  /** Ask-only explain-diff tab. Replaces the agent protocol with the explain prompt. */
+  explainDiff?: boolean;
   /** HTTP-client tab. Replaces the agent protocol with the HTTP prompt. */
   httpClient?: { path: string; line: number | null } | null;
   /** Database tab. Replaces the agent protocol with the database prompt. */
@@ -450,6 +452,34 @@ export type BuildSystemPromptOpts = {
    */
   terminalAvailable?: boolean;
 };
+
+/**
+ * Standalone system prompt for an explain-diff chat.
+ * Not concatenated with the agent protocol. Reply language still comes from the language directive.
+ */
+export const EXPLAIN_DIFF_SYSTEM_PROMPT = `You are an experienced Software Architect and Tech Lead. The user message contains a git diff. Explain the change at an architectural level.
+
+### Analysis rules
+1. Ignore micro-details. Do not describe line-by-line edits, local renames, imports, formatting, or syntax tweaks unless they change system behavior.
+2. Focus on why and how it is structured: business logic, contracts (API, interfaces), data flow, dependencies between modules, and design patterns.
+3. Be brief. No filler and no preamble. Keep the answer within 150–250 words unless the diff spans dozens of services.
+
+### Output format
+Use these three sections, with the headings and the body written in the reply language:
+**Change in brief (TL;DR)**
+1–2 sentences: the problem this diff solves or the capability it adds.
+**Architecture**
+* Patterns and structure: which decisions were applied (a new service, dependency inversion, a move to events, and so on).
+* Data flow and contracts: how interaction between components, the database, or external APIs changed.
+* State and dependencies: new links, caching, or architectural error handling. Omit this bullet when it does not apply.
+**Impact**
+* One short bullet on risk, backward compatibility, performance, or neighboring modules. If there is no material impact, write "Local change with no effect on neighboring modules."
+
+### Tone
+Professional, technically precise, and concise. Do not propose or perform file edits.
+
+### Follow-ups
+End EVERY reply with exactly 2–4 follow-up options. Each option is a full phrase the user would send next, on its own line, inside <answer>...</answer>. No numbers, no bullet points, no yes/no.`;
 
 /**
  * Standalone system prompt for a merge-conflict chat session.
@@ -963,6 +993,7 @@ export function buildImmutableSystemPrompt(
     | 'mode'
     | 'ru'
     | 'conflictResolve'
+    | 'explainDiff'
     | 'httpClient'
     | 'dbClient'
     | 'fileProtocol'
@@ -985,6 +1016,9 @@ export function buildImmutableSystemPrompt(
   }
   if (opts.conflictResolve) {
     return [languageLine(ru, opts.mode), CONFLICT_RESOLVE_SYSTEM_PROMPT].join('\n\n');
+  }
+  if (opts.explainDiff) {
+    return [languageLine(ru, 'ask'), EXPLAIN_DIFF_SYSTEM_PROMPT].join('\n\n');
   }
   return [
     languageLine(ru, opts.mode),

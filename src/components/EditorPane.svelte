@@ -55,6 +55,8 @@
     markdownZooms,
     zoomMarkdown,
   } from '../lib/editor/markdown-zoom';
+  import { pdfDocumentTitle } from '../lib/editor/pdf-title';
+  import { renderMermaidIn } from '../lib/plan/mermaid';
   import { isHttpClientPath } from '../lib/http-client';
   import SwaggerImportDialog from './SwaggerImportDialog.svelte';
   import { convertSwaggerToHttp } from '../lib/http-client/swagger-import';
@@ -350,6 +352,25 @@
   let paneEl = $state<HTMLDivElement | null>(null);
   let printHost = $state<string | null>(null);
 
+  function isPrintPromise(value: unknown): value is Promise<unknown> {
+    return (
+      typeof value === 'object' &&
+      value !== null &&
+      typeof (value as Promise<unknown>).then === 'function'
+    );
+  }
+
+  function markdownForExport(tab: string): string {
+    if (isPlanTab(tab)) {
+      const sessionId =
+        planTabSessionId(tab) ||
+        (tab === PLAN_TAB ? legacyPlanSession || activeSessionId() : '');
+      if (!sessionId) return '';
+      return get(chatSessions).find((item) => item.id === sessionId)?.plan?.markdown ?? '';
+    }
+    return get(openFiles).find((file) => file.path === tab)?.content ?? '';
+  }
+
   async function exportPdf(tab: string) {
     printHost = tab;
     await tick();
@@ -360,17 +381,39 @@
     }
     const mount = document.createElement('div');
     mount.className = 'md-print-mount';
-    mount.appendChild(host.cloneNode(true));
+    const clone = host.cloneNode(true) as HTMLElement;
+    clone.querySelectorAll('.prose-invert').forEach((node) => node.classList.remove('prose-invert'));
+    mount.appendChild(clone);
     document.body.append(mount);
     document.body.classList.add('md-printing');
+    const previousTitle = document.title;
+    const title = pdfDocumentTitle(markdownForExport(tab));
+    if (title) document.title = title;
+    let cleaned = false;
     const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
+      document.title = previousTitle;
       mount.remove();
       document.body.classList.remove('md-printing');
       printHost = null;
       window.removeEventListener('afterprint', cleanup);
     };
     window.addEventListener('afterprint', cleanup);
-    requestAnimationFrame(() => window.print());
+    const mermaidDone = renderMermaidIn(mount, false).done.catch(() => undefined);
+    await Promise.race([
+      mermaidDone,
+      new Promise<void>((resolve) => window.setTimeout(resolve, 4000)),
+    ]);
+    try {
+      const pending = window.print() as unknown;
+      if (isPrintPromise(pending)) {
+        // Успех на macOS значит только «печать поставлена в очередь», диалог ещё открыт.
+        void pending.catch(() => cleanup());
+      }
+    } catch {
+      cleanup();
+    }
   }
 
   function setFolderViewMode(mode: FolderViewMode) {

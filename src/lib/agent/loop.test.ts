@@ -26,6 +26,7 @@ import {
   isSuccessfulWriteOnlyStep,
   messagesNeedImage,
   retryAfterError,
+  retryUserMessage,
   runAgent,
   runPlanExecution,
   stopSession,
@@ -2544,5 +2545,65 @@ describe('run interruptions stay in the chat', () => {
     expect(msgs.some((m) => m.role === 'assistant' && m.content.includes('Сборка в порядке.'))).toBe(
       true,
     );
+  });
+
+  it('retries the last user message after stop without duplicating it', async () => {
+    mockStreamText.mockReturnValueOnce({
+      textStream: (async function* () {
+        yield '<thought>x</thought>\n';
+        await new Promise(() => {});
+      })(),
+      response: Promise.resolve(null),
+      finishReason: Promise.resolve('stop'),
+    });
+
+    const runPromise = runAgent('проверь сборку', hooks);
+    await vi.waitFor(() => expect(mockStreamText).toHaveBeenCalledTimes(1));
+    await Promise.resolve();
+    await Promise.resolve();
+
+    stopSession(activeSessionId());
+    await runPromise;
+
+    const before = get(messages);
+    expect(before.filter((m) => m.role === 'user')).toHaveLength(1);
+    expect(before.some((m) => m.role === 'assistant' || m.role === 'error')).toBe(false);
+    const userId = before.find((m) => m.role === 'user')?.id;
+    expect(userId).toBeTruthy();
+
+    mockStreamText.mockReturnValueOnce({
+      textStream: asyncChunks(['<thought>Готово.</thought>\nСборка в порядке.\n<done />']),
+      response: Promise.resolve(null),
+      finishReason: Promise.resolve('stop'),
+    });
+
+    await retryUserMessage(userId!, hooks);
+
+    expect(hooks.onError).not.toHaveBeenCalled();
+    const msgs = get(messages);
+    expect(msgs.filter((m) => m.role === 'user')).toHaveLength(1);
+    expect(msgs.find((m) => m.role === 'user')?.id).toBe(userId);
+    expect(msgs.some((m) => m.role === 'assistant' && m.content.includes('Сборка в порядке.'))).toBe(
+      true,
+    );
+  });
+
+  it('does not retry a user turn that already has a reply', async () => {
+    mockStreamText.mockReturnValueOnce({
+      textStream: asyncChunks(['<thought>Готово.</thought>\nОтвет.\n<done />']),
+      response: Promise.resolve(null),
+      finishReason: Promise.resolve('stop'),
+    });
+    await runAgent('проверь сборку', hooks);
+    const userId = get(messages).find((m) => m.role === 'user')?.id;
+    expect(userId).toBeTruthy();
+    hooks.onError.mockReset();
+    mockStreamText.mockClear();
+
+    await retryUserMessage(userId!, hooks);
+
+    expect(hooks.onError).toHaveBeenCalledWith('There is no message to retry');
+    expect(mockStreamText).not.toHaveBeenCalled();
+    expect(get(messages).filter((m) => m.role === 'user')).toHaveLength(1);
   });
 });

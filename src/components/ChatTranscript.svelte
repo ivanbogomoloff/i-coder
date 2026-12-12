@@ -55,6 +55,7 @@
     Pencil,
     Plus,
     Repeat,
+    RotateCcw,
     Search,
     Terminal,
     X,
@@ -84,6 +85,7 @@
     onToast,
     onPickAnswer,
     onRetry,
+    onRetryUser,
     onShowPersonalData,
     personalDataBusy = false,
   }: {
@@ -102,6 +104,7 @@
     onToast: ToastHandler;
     onPickAnswer?: (option: string) => void;
     onRetry?: (errorId: string) => void;
+    onRetryUser?: (userMsgId: string) => void;
     onShowPersonalData?: (errorId: string) => void;
     personalDataBusy?: boolean;
   } = $props();
@@ -1100,6 +1103,7 @@
           {/if}
         {:else if m.role === 'user'}
           {@const timeLabel = formatMsgTime(m.createdAt)}
+          {@const canResend = interactive && !!onRetryUser && messages.at(-1)?.id === m.id}
           <div class="msg user">
             {#if m.contextItems?.length || m.indexPaths?.length}
               <button
@@ -1172,18 +1176,34 @@
                 <pre class="vision-caption">{m.imageCaption}</pre>
               </details>
             {/if}
-            {#if timeLabel}
+            {#if timeLabel || canResend}
               <div class="msg-meta">
-                <span title={formatMsgTimeTitle(m.createdAt)}>{timeLabel}</span>
-                <button
-                  class="icon"
-                  type="button"
-                  title={$t('chat.action.copy')}
-                  aria-label={$t('chat.action.copy')}
-                  onclick={() => void copyMessage(m)}
-                >
-                  <Copy size={14} />
-                </button>
+                {#if timeLabel}
+                  <span title={formatMsgTimeTitle(m.createdAt)}>{timeLabel}</span>
+                {/if}
+                {#if canResend}
+                  <button
+                    class="icon"
+                    type="button"
+                    title={$t('chat.action.retry')}
+                    aria-label={$t('chat.action.retry')}
+                    disabled={busy || stopCooldown}
+                    onclick={() => onRetryUser?.(m.id)}
+                  >
+                    <RotateCcw size={14} />
+                  </button>
+                {/if}
+                {#if timeLabel}
+                  <button
+                    class="icon"
+                    type="button"
+                    title={$t('chat.action.copy')}
+                    aria-label={$t('chat.action.copy')}
+                    onclick={() => void copyMessage(m)}
+                  >
+                    <Copy size={14} />
+                  </button>
+                {/if}
               </div>
             {/if}
           </div>
@@ -1258,6 +1278,11 @@
 
   .icon.active {
     color: var(--fg);
+  }
+
+  .icon:disabled {
+    opacity: 0.45;
+    cursor: default;
   }
   .msg {
     min-width: 0;

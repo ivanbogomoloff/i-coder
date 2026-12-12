@@ -575,6 +575,7 @@ class ReviewLayer {
       endLine,
       lineText,
       copyText,
+      selected: !!deletedRange || inside,
       reveal: () => {
         // The deleted rows are already on screen. Unfolding around them jumps the viewport.
         if (this.dead || deletedLine) return;

@@ -1,8 +1,10 @@
 import { get } from 'svelte/store';
 import { getWorkspace } from '../fs/store';
-import { openFiles } from '../fs/editor';
+import { getFocusedTab, openFiles } from '../fs/editor';
 import type { ChatMention } from '../stores/composer';
-import { compareMode, compareStats, type CompareMode, type CompareStat } from './compare';
+import { commitDiffs } from './commit-diff';
+import { commitDiffOid } from './commit-diff-id';
+import { compareMode, compareSnapshot, compareStats, type CompareMode, type CompareStat } from './compare';
 import { COMPARE_TAB } from './compare-id';
 import { diffTabs, type DiffDocument } from './diff-tab';
 import { blobText } from './repo';
@@ -84,6 +86,43 @@ export function formatCompareStructure(
   return `${head}\n${rows.length ? rows.join('\n') : empty}`;
 }
 
+/** Full unified diffs for the comparison the user is looking at. */
+export async function formatCompareExplainText(ru = true): Promise<string> {
+  const tab = getFocusedTab();
+  const commitId = commitDiffOid(tab);
+  let mode: CompareMode | null = null;
+  let stats: Record<string, CompareStat> = {};
+  let baseOid = '';
+  let headOid = '';
+  let files: { path: string; binary: boolean }[] = [];
+  if (commitId) {
+    const session = get(commitDiffs)[commitId];
+    const snap = session?.snapshot;
+    if (!session || !snap || snap.loading || snap.error) return '';
+    mode = { kind: 'commit', oid: session.oid, parent: session.parent, label: session.label };
+    stats = session.stats;
+    baseOid = snap.baseOid;
+    headOid = snap.headOid;
+    files = snap.files;
+  } else {
+    mode = get(compareMode);
+    const snap = get(compareSnapshot);
+    if (!mode || !snap || snap.loading || snap.error) return '';
+    stats = get(compareStats);
+    baseOid = snap.baseOid;
+    headOid = snap.headOid;
+    files = snap.files;
+  }
+  const parts = [formatCompareStructure(mode, stats, ru)];
+  for (const file of files) {
+    if (file.binary || stats[file.path]?.binary) continue;
+    const before = baseOid ? await blobText(baseOid, file.path) : '';
+    const after = headOid ? await blobText(headOid, file.path) : '';
+    parts.push(unifiedDiff(file.path, before, after));
+  }
+  return parts.join('\n\n');
+}
+
 async function readWorktree(path: string): Promise<string> {
   const open = get(openFiles).find((file) => file.path === path);
   if (open) return open.content;
@@ -97,8 +136,13 @@ async function readWorktree(path: string): Promise<string> {
 }
 
 /** Text for a diff or compare mention. Null means this mention is an ordinary file. */
-export async function focusMentionText(mention: ChatMention, ru = true): Promise<string | null> {
+export async function focusMentionText(
+  mention: ChatMention,
+  ru = true,
+  explainDiff = false,
+): Promise<string | null> {
   if (mention.kind === 'compare') {
+    if (explainDiff) return formatCompareExplainText(ru);
     const mode = get(compareMode);
     if (!mode) return '';
     return formatCompareStructure(mode, get(compareStats), ru);

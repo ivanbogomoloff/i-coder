@@ -4,6 +4,7 @@
   "webviews": ["main", "agent_web_search"],
   "permissions": [
     "core:default",
+    "core:webview:allow-print",
     "opener:default",
     "deep-link:default",
     "dialog:default",

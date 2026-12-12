@@ -338,6 +338,104 @@ fn enable_utf8_input(master: &dyn MasterPty) {
     }
 }
 
+/// Переменные, которые runtime AppImage указывает на свой mount.
+/// Системный node/npm иначе грузит libffi из `/tmp/.mount_*`.
+#[cfg(any(test, target_os = "linux"))]
+const APPIMAGE_LIBRARY_VARS: &[&str] = &[
+    "LD_LIBRARY_PATH",
+    "GI_TYPELIB_PATH",
+    "GSETTINGS_SCHEMA_DIR",
+    "GIO_MODULE_DIR",
+    "GST_PLUGIN_SYSTEM_PATH",
+    "GST_PLUGIN_SYSTEM_PATH_1_0",
+    "GDK_PIXBUF_MODULE_FILE",
+    "QT_PLUGIN_PATH",
+];
+
+/// Сегмент search-path внутри каталога AppImage или классического mount `/tmp/.mount_*`.
+#[cfg(any(test, target_os = "linux"))]
+fn segment_is_appimage_path(segment: &str, appdir: &str) -> bool {
+    let segment = segment.trim_end_matches('/');
+    if segment.is_empty() {
+        return false;
+    }
+    if segment.starts_with("/tmp/.mount_") {
+        return true;
+    }
+    if appdir.is_empty() {
+        return false;
+    }
+    segment == appdir || segment.starts_with(&format!("{appdir}/"))
+}
+
+/// Убирает из значения (путь или список через `:`) каталоги AppImage.
+/// `None` — полезных сегментов не осталось, переменную нужно снять.
+#[cfg(any(test, target_os = "linux"))]
+fn filter_appdir_paths(value: &str, appdir: &str) -> Option<String> {
+    let appdir = appdir.trim_end_matches('/');
+    let kept: Vec<&str> = value
+        .split(':')
+        .filter(|segment| !segment_is_appimage_path(segment, appdir))
+        .collect();
+    if kept.iter().all(|segment| segment.is_empty()) {
+        return None;
+    }
+    Some(kept.join(":"))
+}
+
+/// Правки окружения оболочки. Пустой список — процесс не AppImage, переменные не трогаем.
+/// `None` в паре означает `env_remove`.
+#[cfg(any(test, target_os = "linux"))]
+fn appimage_env_edits(
+    appimage: Option<&str>,
+    appdir: Option<&str>,
+    current: &[(&str, &str)],
+) -> Vec<(String, Option<String>)> {
+    let appimage_set = appimage.is_some_and(|value| !value.is_empty());
+    let appdir_raw = appdir.unwrap_or("");
+    if !appimage_set && appdir_raw.is_empty() {
+        return Vec::new();
+    }
+    let mut edits = Vec::new();
+    for (key, value) in current {
+        if !APPIMAGE_LIBRARY_VARS.contains(key) {
+            continue;
+        }
+        match filter_appdir_paths(value, appdir_raw) {
+            Some(filtered) if filtered != *value => {
+                edits.push(((*key).to_string(), Some(filtered)))
+            }
+            Some(_) => {}
+            None => edits.push(((*key).to_string(), None)),
+        }
+    }
+    edits
+}
+
+#[cfg(target_os = "linux")]
+fn apply_appimage_host_env(cmd: &mut CommandBuilder) {
+    let appimage = std::env::var("APPIMAGE").ok();
+    let appdir = std::env::var("APPDIR").ok();
+    let owned: Vec<(String, String)> = APPIMAGE_LIBRARY_VARS
+        .iter()
+        .filter_map(|key| {
+            std::env::var(key)
+                .ok()
+                .map(|value| ((*key).to_string(), value))
+        })
+        .collect();
+    let current: Vec<(&str, &str)> = owned
+        .iter()
+        .map(|(key, value)| (key.as_str(), value.as_str()))
+        .collect();
+    for (key, value) in appimage_env_edits(appimage.as_deref(), appdir.as_deref(), &current) {
+        match value {
+            Some(filtered) => cmd.env(key, filtered),
+            None => cmd.env_remove(key),
+        }
+    }
+}
+
 /// Окружение агентского PTY: без пейджера, без TUI-прогресса и без записи в историю пользователя.
 fn agent_quiet_env() -> [(&'static str, &'static str); 10] {
     [
@@ -397,6 +495,9 @@ fn spawn_session(
     {
         apply_utf8_locale(&mut cmd);
         enable_utf8_input(pair.master.as_ref());
+        // AppImage кладёт свой libffi в LD_LIBRARY_PATH, и системный node грузит его оттуда.
+        #[cfg(target_os = "linux")]
+        apply_appimage_host_env(&mut cmd);
     }
     let reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
     let writer = pair.master.take_writer().map_err(|e| e.to_string())?;
@@ -1806,6 +1907,73 @@ mod tests {
         assert_eq!(short, "   code");
         let (long, _) = finish_output("    code\n", None);
         assert_eq!(long, " code");
+    }
+
+    #[test]
+    fn filter_appdir_paths_drops_mount_and_keeps_host_libs() {
+        let appdir = "/tmp/.mount_i-codeAoCkll";
+        let value = format!("{appdir}/usr/lib:/opt/foo:{appdir}/usr/lib/x86_64-linux-gnu");
+        assert_eq!(
+            super::filter_appdir_paths(&value, appdir).as_deref(),
+            Some("/opt/foo")
+        );
+        assert_eq!(
+            super::filter_appdir_paths("/run/user/1000/app/usr/lib:/usr/lib", "/run/user/1000/app")
+                .as_deref(),
+            Some("/usr/lib")
+        );
+        assert_eq!(
+            super::filter_appdir_paths("/opt/myapp-extra/lib", "/opt/myapp").as_deref(),
+            Some("/opt/myapp-extra/lib")
+        );
+    }
+
+    #[test]
+    fn filter_appdir_paths_removes_var_when_nothing_left() {
+        assert_eq!(
+            super::filter_appdir_paths(
+                "/tmp/.mount_i-codeAoCkll/usr/lib",
+                "/tmp/.mount_i-codeAoCkll",
+            ),
+            None
+        );
+        assert_eq!(super::filter_appdir_paths("/tmp/.mount_other/usr/lib", ""), None);
+        assert_eq!(
+            super::filter_appdir_paths("/opt/app/usr/lib/gdk-pixbuf/loaders.cache", "/opt/app/"),
+            None
+        );
+    }
+
+    #[test]
+    fn appimage_env_edits_skip_outside_appimage_and_filter_library_vars() {
+        let polluted = [("LD_LIBRARY_PATH", "/tmp/.mount_x/usr/lib:/opt/foo")];
+        assert!(super::appimage_env_edits(None, None, &polluted).is_empty());
+        assert!(super::appimage_env_edits(Some(""), Some(""), &polluted).is_empty());
+
+        let current = [
+            ("LD_LIBRARY_PATH", "/tmp/.mount_i-code/usr/lib:/opt/foo"),
+            ("PATH", "/tmp/.mount_i-code/usr/bin:/usr/bin"),
+            ("GI_TYPELIB_PATH", "/tmp/.mount_i-code/usr/lib/girepository-1.0"),
+            ("HOME", "/home/ivan"),
+        ];
+        let edits = super::appimage_env_edits(
+            Some("/home/ivan/i-coder.AppImage"),
+            Some("/tmp/.mount_i-code"),
+            &current,
+        );
+        assert_eq!(
+            edits,
+            vec![
+                ("LD_LIBRARY_PATH".to_string(), Some("/opt/foo".to_string())),
+                ("GI_TYPELIB_PATH".to_string(), None),
+            ]
+        );
+
+        let host_only = [("LD_LIBRARY_PATH", "/opt/foo")];
+        assert!(
+            super::appimage_env_edits(Some("/x.AppImage"), Some("/tmp/.mount_x"), &host_only)
+                .is_empty()
+        );
     }
 
     #[test]

@@ -15,6 +15,8 @@ export type EmptyContextOpts = {
   projectRules?: { path: string; body: string }[];
   ru?: boolean;
   conflictResolve?: boolean;
+  /** Explain-diff chat uses its own system prompt. The IDE snapshot still lists attached files. */
+  explainDiff?: boolean;
   /** When set, the prefix is the HTTP prompt only. The IDE snapshot is not part of this chat. */
   httpClient?: { path: string; line: number | null } | null;
   /** When set, the prefix is the database prompt only. The IDE snapshot is not part of this chat. */
@@ -44,6 +46,7 @@ export function emptyContextParts(opts: EmptyContextOpts): { system: string; sna
     projectRules: opts.projectRules,
     ru: opts.ru,
     conflictResolve: opts.conflictResolve,
+    explainDiff: opts.explainDiff,
     httpClient: opts.httpClient,
     dbClient: opts.dbClient,
     fileProtocol: opts.fileProtocol,
@@ -52,7 +55,7 @@ export function emptyContextParts(opts: EmptyContextOpts): { system: string; sna
     terminalAvailable: opts.terminalAvailable,
   };
   const catalog =
-    opts.conflictResolve || !opts.mcpCatalog?.trim() ? '' : `\n\n${opts.mcpCatalog}`;
+    opts.conflictResolve || opts.explainDiff || !opts.mcpCatalog?.trim() ? '' : `\n\n${opts.mcpCatalog}`;
   return {
     system: buildImmutableSystemPrompt(promptOpts) + catalog,
     snapshot:

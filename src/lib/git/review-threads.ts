@@ -42,6 +42,8 @@ export type ReviewContextMenuState = {
   lineText: string;
   /** Clipboard text: the selection when there is one, otherwise the line. */
   copyText: string;
+  /** The click landed inside a non-empty selection. A bare line click is not a selection. */
+  selected: boolean;
   /** Unfold collapsed context so the card can sit under the range. */
   reveal: () => void;
 };

@@ -254,6 +254,8 @@ export type ChatContextEstimateOpts = {
   ru?: boolean;
   /** Conflict-resolve chat: protocol only, no IDE snapshot. */
   conflictResolve?: boolean;
+  /** Explain-diff chat: its own system prompt. Attached diffs still count. */
+  explainDiff?: boolean;
   /** Preview attached to the current request. Counted once; not part of message history. */
   codeIndexBlock?: string;
 };
@@ -311,6 +313,7 @@ export function estimateChatContextBreakdown(opts: ChatContextEstimateOpts): Con
     projectRules: opts.projectRules,
     ru: opts.ru,
     conflictResolve: opts.conflictResolve,
+    explainDiff: opts.explainDiff,
   };
 
   const merged = new Map<
@@ -438,6 +441,8 @@ export async function collectSelectiveContext(opts: {
   gitignore?: GitIgnoreMatcher | null;
   /** Current plan markdown. Line-range plan badges are sliced from it at send time. */
   planMarkdown?: string;
+  /** When set, a compare mention carries unified diffs instead of the file list. */
+  explainDiff?: boolean;
 }): Promise<SelectiveContext> {
   const ru = opts.ru ?? false;
   const gitignore = opts.gitignore ?? opts.fs.gitignore;
@@ -497,7 +502,7 @@ export async function collectSelectiveContext(opts: {
       // Бейдж конфликтов заменяет открытую вкладку того же файла: тело файла в снимок не попадает.
       if (m.kind === 'conflict') claimed.add(m.path);
       try {
-        const text = await focusMentionText(m, ru);
+        const text = await focusMentionText(m, ru, opts.explainDiff === true);
         if (!text) {
           contextItems.push({
             path: m.kind === 'compare' ? COMPARE_MENTION_PATH : m.path,

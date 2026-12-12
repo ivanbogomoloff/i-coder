@@ -18,6 +18,7 @@ import {
   patchSessionRun,
   readSessionConflictResolve,
   readSessionDbClient,
+  readSessionExplainDiff,
   readSessionFileProtocol,
   readSessionHttpClient,
   readSessionMessages,
@@ -1142,6 +1143,7 @@ async function gatherContext(
     ru,
     gitignore: fs.gitignore,
     planMarkdown: sessionId ? (readSessionPlan(sessionId)?.markdown ?? '') : '',
+    explainDiff: sessionId ? readSessionExplainDiff(sessionId) : false,
   });
 }
 
@@ -1174,6 +1176,7 @@ function publishEmptyContextPrefix(
   mode: ChatMode,
   ru: boolean,
   conflictResolve = false,
+  explainDiff = false,
   httpClient: { path: string; line: number | null } | null = null,
   dbClient: { name: string; engine: string; database: string; table?: string | null } | null = null,
   fileProtocol: ReturnType<typeof readSessionFileProtocol> = 'search-replace',
@@ -1195,6 +1198,7 @@ function publishEmptyContextPrefix(
       mode,
       ru,
       conflictResolve,
+      explainDiff,
       httpClient,
       dbClient,
       fileProtocol,
@@ -1335,32 +1339,13 @@ function modelForRun(sessionId: string): LlmModel | null {
   return get(models).find((item) => item.id === id) ?? null;
 }
 
-/** Re-run agent from the user turn before a chat HTTP error, without duplicating the user bubble. */
-export async function retryAfterError(errorId: string, hooks: AgentHooks, sessionId = activeSessionId()) {
-  if (controllers.has(sessionId)) {
-    hooks.onError(tr('lib.agent.alreadyRunning'));
-    return;
-  }
-
-  const list = readSessionMessages(sessionId);
-  const errIdx = list.findIndex((m) => m.id === errorId && m.role === 'error');
-  if (errIdx < 0) {
-    hooks.onError(tr('lib.agent.errorNotFound'));
-    return;
-  }
-
-  let userMsg: ChatMessage | undefined;
-  for (let i = errIdx - 1; i >= 0; i--) {
-    if (list[i].role === 'user') {
-      userMsg = list[i];
-      break;
-    }
-  }
-  if (!userMsg) {
-    hooks.onError(tr('lib.agent.nothingToRetry'));
-    return;
-  }
-
+/** Re-run the agent from an existing user turn without adding another user bubble. */
+async function retryFromUserMessage(
+  userMsg: ChatMessage,
+  hooks: AgentHooks,
+  sessionId: string,
+  prepare?: () => void,
+) {
   const model = modelForRun(sessionId);
   if (!model) {
     hooks.onError(tr('lib.agent.pickModel'));
@@ -1379,7 +1364,7 @@ export async function retryAfterError(errorId: string, hooks: AgentHooks, sessio
     return;
   }
 
-  removeSessionMessage(sessionId, errorId);
+  prepare?.();
 
   const storedMode = readSessionMode(sessionId);
   const ru = replyRu(model);
@@ -1446,6 +1431,52 @@ export async function retryAfterError(errorId: string, hooks: AgentHooks, sessio
     finishSessionRun(sessionId, controller);
     void flushRunIndex(sessionId);
   }
+}
+
+/** Re-run agent from the user turn before a chat HTTP error, without duplicating the user bubble. */
+export async function retryAfterError(errorId: string, hooks: AgentHooks, sessionId = activeSessionId()) {
+  if (controllers.has(sessionId)) {
+    hooks.onError(tr('lib.agent.alreadyRunning'));
+    return;
+  }
+
+  const list = readSessionMessages(sessionId);
+  const errIdx = list.findIndex((m) => m.id === errorId && m.role === 'error');
+  if (errIdx < 0) {
+    hooks.onError(tr('lib.agent.errorNotFound'));
+    return;
+  }
+
+  let userMsg: ChatMessage | undefined;
+  for (let i = errIdx - 1; i >= 0; i--) {
+    if (list[i].role === 'user') {
+      userMsg = list[i];
+      break;
+    }
+  }
+  if (!userMsg) {
+    hooks.onError(tr('lib.agent.nothingToRetry'));
+    return;
+  }
+
+  await retryFromUserMessage(userMsg, hooks, sessionId, () => removeSessionMessage(sessionId, errorId));
+}
+
+/** Re-send the latest user message when the run stopped before any reply. */
+export async function retryUserMessage(userMsgId: string, hooks: AgentHooks, sessionId = activeSessionId()) {
+  if (controllers.has(sessionId)) {
+    hooks.onError(tr('lib.agent.alreadyRunning'));
+    return;
+  }
+
+  const list = readSessionMessages(sessionId);
+  const last = list.at(-1);
+  if (!last || last.id !== userMsgId || last.role !== 'user') {
+    hooks.onError(tr('lib.agent.nothingToRetry'));
+    return;
+  }
+
+  await retryFromUserMessage(last, hooks, sessionId);
 }
 
 export async function runAgent(
@@ -1613,7 +1644,8 @@ export async function runAgent(
     const httpChat = readSessionHttpClient(sessionId);
     const dbChat = readSessionDbClient(sessionId);
     const conflictChat = readSessionConflictResolve(sessionId);
-    if (!httpChat && !dbChat && !conflictChat && !controller.signal.aborted) {
+    const explainChat = readSessionExplainDiff(sessionId);
+    if (!httpChat && !dbChat && !conflictChat && !explainChat && !controller.signal.aborted) {
       const clearIndexSearch = () => setIndexSearchPending(userMsgId, false);
       controller.signal.addEventListener('abort', clearIndexSearch, { once: true });
       try {
@@ -1879,10 +1911,11 @@ async function runAgentLoop(opts: {
     /** idle: may summarize; inflight: waiting for <context_tag>; failed: do not retry this run. */
     let compactionState: 'idle' | 'inflight' | 'failed' = 'idle';
     const conflictResolve = readSessionConflictResolve(sessionId);
+    const explainDiff = readSessionExplainDiff(sessionId);
     const httpClient = readSessionHttpClient(sessionId);
     const fileProtocol = readSessionFileProtocol(sessionId);
     const mcpListed =
-      httpClient || dbClient || conflictResolve
+      httpClient || dbClient || conflictResolve || explainDiff
         ? []
         : await ensureMcpCatalog(fs, workspaceRootPath(fs));
     if (opts.signal.aborted) return;
@@ -1911,6 +1944,7 @@ async function runAgentLoop(opts: {
         mode,
         ru,
         conflictResolve,
+        explainDiff,
         httpClient,
         dbClient,
         fileProtocol,
@@ -2079,6 +2113,7 @@ async function runAgentLoop(opts: {
         mode,
         ru,
         conflictResolve,
+        explainDiff,
         httpClient,
         dbClient,
         fileProtocol,

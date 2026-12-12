@@ -24,7 +24,7 @@
   import { focusMentionText } from '../lib/git/chat-focus';
   import { onMount, tick } from 'svelte';
   import { intlLocale, locale, t } from '../lib/i18n';
-  import { runAgent, stopAgent, stopSession, retryAfterError } from '../lib/agent/loop';
+  import { runAgent, stopAgent, stopSession, retryAfterError, retryUserMessage } from '../lib/agent/loop';
   import { isLightIdeTheme, normalizeIdeTheme } from '../lib/appearance';
   import { applyFindMarks, clearFindMarks, collectFindText, findTextRanges, revealFindMark } from '../lib/dom-find';
   import { isDesktop } from '../lib/platform/detect';
@@ -50,6 +50,7 @@
     switchChatSession,
     writeSessionConflictResolve,
     writeSessionDbClient,
+    writeSessionExplainDiff,
     writeSessionHttpClient,
     writeSessionMode,
     writeSessionRequest,
@@ -597,6 +598,7 @@
           projectRules: projectRulesForEstimate,
           ru: modelReplyLanguage(model) !== 'en',
           conflictResolve: conflictResolveSession,
+          explainDiff: explainDiffSession,
           codeIndexBlock: attachedIndexBlock(),
         })
       : { total: 0, sections: [], messages: { outgoing: 0, incoming: 0, total: 0 } };
@@ -827,6 +829,9 @@
   const conflictResolveSession = $derived(
     $chatSessions.find((s) => s.id === $activeChatSessionId)?.conflictResolve === true,
   );
+  const explainDiffSession = $derived(
+    $chatSessions.find((s) => s.id === $activeChatSessionId)?.explainDiff === true,
+  );
   const httpClientSession = $derived(
     $chatSessions.find((s) => s.id === $activeChatSessionId)?.httpClient ?? null,
   );
@@ -838,7 +843,9 @@
   );
   /** Review threads are not chat tabs. */
   const panelSessions = $derived($chatSessions.filter((session) => !session.reviewThread));
-  const skillsAvailable = $derived(!conflictResolveSession && !httpClientSession && !dbClientSession);
+  const skillsAvailable = $derived(
+    !conflictResolveSession && !explainDiffSession && !httpClientSession && !dbClientSession,
+  );
   const canPickAnswer = $derived($chatMode === 'ask' || conflictResolveSession);
 
   /** Last phase label, kept on screen while tools run and the store is already cleared. */
@@ -879,7 +886,7 @@
       promptRejectOpen = true;
       return;
     }
-    if (quality.verdict === 'ask' && !hasImages && $chatMode !== 'ask' && !httpClientSession && !dbClientSession) {
+    if (quality.verdict === 'ask' && !hasImages && $chatMode !== 'ask' && !httpClientSession && !dbClientSession && !explainDiffSession) {
       chatMode.set('ask');
       onToast($t('chat.toast.shortPromptAsk'));
       modeSwitchPulse = true;
@@ -936,6 +943,19 @@
     if (busy || stopCooldown) return;
     await retryAfterError(
       errorId,
+      {
+        confirmDangerous: onConfirm,
+        openFile: onOpenFile,
+        onError: onToast,
+      },
+      activeSessionId(),
+    );
+  }
+
+  async function retryUser(userMsgId: string) {
+    if (busy || stopCooldown) return;
+    await retryUserMessage(
+      userMsgId,
       {
         confirmDangerous: onConfirm,
         openFile: onOpenFile,
@@ -1059,6 +1079,10 @@
       writeSessionConflictResolve(next, true);
       writeSessionMode(next, 'agent');
       writeSessionRequest(next, selectModelRequestPreset(readSessionRequest(next), 'low'));
+    }
+    if (req.explainDiff) {
+      writeSessionExplainDiff(next, true);
+      writeSessionMode(next, 'ask');
     }
     if (req.httpClient) {
       writeSessionHttpClient(next, req.httpClient);
@@ -1225,7 +1249,7 @@
   }
 
   async function setMode(next: ChatMode) {
-    if (httpClientSession || dbClientSession) return;
+    if (httpClientSession || dbClientSession || explainDiffSession) return;
     if (next === $chatMode) {
       if (next === 'plan' && $planState) focusExistingPlanTab();
       return;
@@ -2083,6 +2107,7 @@
       {onToast}
       onPickAnswer={pickAnswer}
       onRetry={(id) => void retryError(id)}
+      onRetryUser={(id) => void retryUser(id)}
       onShowPersonalData={(id) => void showPersonalDataFiles(id)}
       {personalDataBusy}
     />
@@ -2111,6 +2136,8 @@
       <div class="send-tools">
       {#if httpClientSession || dbClientSession}
         <span class="mode-lock" aria-label={$t('chat.mode.label')}>{isDesktop() ? $t('chat.mode.agentCode') : $t('chat.mode.agent')}</span>
+      {:else if explainDiffSession}
+        <span class="mode-lock" aria-label={$t('chat.mode.label')}>{$t('chat.mode.ask')}</span>
       {:else}
       <PillSelect
         ariaLabel={$t('chat.mode.label')}

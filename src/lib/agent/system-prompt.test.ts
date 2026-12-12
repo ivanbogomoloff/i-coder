@@ -63,6 +63,23 @@ describe('web search tools', () => {
     expect(http).not.toContain('<web_search');
   });
 
+  it('uses the explain-diff prompt and the reply-language directive', () => {
+    const prompt = buildImmutableSystemPrompt({
+      provider: 'openai',
+      mode: 'ask',
+      ru: true,
+      explainDiff: true,
+      webTools: true,
+      mcpTools: true,
+    });
+    expect(prompt).toContain('Software Architect');
+    expect(prompt).toContain('150–250 words');
+    expect(prompt).toContain('<answer>');
+    expect(prompt).toContain('strictly in Russian');
+    expect(prompt).not.toContain('<web_search');
+    expect(prompt).not.toContain('<use_mcp_tool>');
+  });
+
   it('describes use_mcp_tool only when MCP tools are connected', () => {
     for (const mode of ['agent', 'plan', 'ask', 'terminal', 'browser'] as const) {
       const off = buildImmutableSystemPrompt({ provider: 'openai', mode, ru: true, mcpTools: false });

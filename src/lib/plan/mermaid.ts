@@ -55,10 +55,13 @@ let mermaidApi: MermaidApi | null = null;
 let chain: Promise<void> = Promise.resolve();
 
 /**
- * Render `.mermaid` nodes inside `root`. Returns a cancel handle so a stale call
- * after `{@html}` replacement does not write into the new DOM.
+ * Render `.mermaid` nodes inside `root`. `cancel` drops a stale call after `{@html}`
+ * replacement. `done` resolves when this call finishes, including when it was skipped.
  */
-export function renderMermaidIn(root: HTMLElement, dark: boolean): { cancel: () => void } {
+export function renderMermaidIn(
+  root: HTMLElement,
+  dark: boolean,
+): { cancel: () => void; done: Promise<void> } {
   let cancelled = false;
   const theme = dark ? 'dark' : 'default';
 
@@ -98,10 +101,12 @@ export function renderMermaidIn(root: HTMLElement, dark: boolean): { cancel: () 
     }
   };
 
-  chain = chain.then(job, job);
+  const done = chain.then(job, job);
+  chain = done;
   return {
     cancel() {
       cancelled = true;
     },
+    done,
   };
 }

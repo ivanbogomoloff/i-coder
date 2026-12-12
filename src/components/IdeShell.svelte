@@ -22,12 +22,14 @@
     Database,
     Settings,
     Search,
+    CircleHelp,
     X,
   } from 'lucide-svelte';
   import { createDropdownMenu, melt } from '@melt-ui/svelte';
   import { workspaceName, ui } from '../lib/stores/app';
   import { searchRules } from '../lib/search/rules';
-  import { chatSessions } from '../lib/stores/chat-sessions';
+  import { chatSessions, requestOpenChat } from '../lib/stores/chat-sessions';
+  import { compareChatMention } from '../lib/git/chat-focus';
   import {
     treeStore,
     workspaceMode,
@@ -942,6 +944,50 @@
     ui.update((cur) => ({ ...cur, diffViewMode: mode }));
   }
 
+  let explainConfirm = $state(false);
+  let explainBtn = $state<HTMLButtonElement | null>(null);
+  let explainPop = $state<HTMLDivElement | null>(null);
+  let explainTop = $state(0);
+  let explainLeft = $state(0);
+  const explainSnapshot = $derived(focusedCommit ? focusedCommit.snapshot : $compareSnapshot);
+  const explainDisabled = $derived(
+    !explainSnapshot || explainSnapshot.loading || !!explainSnapshot.error || explainSnapshot.files.length === 0,
+  );
+
+  function placeExplainConfirm() {
+    const rect = explainBtn?.getBoundingClientRect();
+    if (!rect) return;
+    explainTop = rect.bottom + 6;
+    explainLeft = Math.max(8, Math.min(rect.left, window.innerWidth - 240));
+  }
+
+  function toggleExplainConfirm() {
+    if (explainDisabled) return;
+    explainConfirm = !explainConfirm;
+    if (explainConfirm) placeExplainConfirm();
+  }
+
+  function confirmExplainDiff() {
+    explainConfirm = false;
+    requestOpenChat('Explain this diff.', $t('shell.compare.explainTitle'), {
+      send: true,
+      explainDiff: true,
+      mentions: [compareChatMention()],
+    });
+  }
+
+  $effect(() => {
+    if (!explainConfirm) return;
+    const onPointer = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      if (explainBtn?.contains(target) || explainPop?.contains(target)) return;
+      explainConfirm = false;
+    };
+    window.addEventListener('pointerdown', onPointer);
+    return () => window.removeEventListener('pointerdown', onPointer);
+  });
+
   const compareLineTotals = $derived.by(() => {
     let added = 0;
     let deleted = 0;
@@ -1377,6 +1423,19 @@
       {/if}
       {#if $compareMode || focusedCommit}
         <DiffModeToggle mode={$ui.diffViewMode} onChange={setDiffViewMode} />
+        <button
+          class="btn btn-ghost btn-sm icon"
+          class:active={explainConfirm}
+          type="button"
+          title={$t('shell.compare.explain')}
+          aria-label={$t('shell.compare.explain')}
+          aria-expanded={explainConfirm}
+          disabled={explainDisabled}
+          bind:this={explainBtn}
+          onclick={toggleExplainConfirm}
+        >
+          <CircleHelp size={14} />
+        </button>
       {/if}
       {#if breadcrumbs.length}
         <nav class="breadcrumb" aria-label={$t('shell.nav.currentFile')}>
@@ -1400,6 +1459,26 @@
         </nav>
       {/if}
     </div>
+    {#if explainConfirm}
+      <div
+        class="explain-confirm"
+        role="dialog"
+        aria-label={$t('shell.compare.explainConfirm')}
+        style:top="{explainTop}px"
+        style:left="{explainLeft}px"
+        bind:this={explainPop}
+      >
+        <p>{$t('shell.compare.explainConfirm')}</p>
+        <div class="explain-confirm-actions">
+          <button class="btn btn-ghost btn-sm" type="button" onclick={() => (explainConfirm = false)}>
+            {$t('shell.action.cancel')}
+          </button>
+          <button class="btn btn-sm" type="button" onclick={confirmExplainDiff}>
+            {$t('shell.action.confirm')}
+          </button>
+        </div>
+      </div>
+    {/if}
     {#if $jumpHistory.length > 0 && !$ui.jumpNavHidden}
       <div class="jump-nav" aria-label={$t('shell.nav.jumpHistory')}>
         <button
@@ -1571,7 +1650,6 @@
           >
             <Crosshair size={14} />
           </button>
-          <div class="file-rail-spacer"></div>
           <button
             class="file-rail-btn"
             class:active={nameFilterOpen}
@@ -2007,6 +2085,34 @@
     font-size: 0.85rem;
     min-width: 0;
     overflow: hidden;
+  }
+
+  .explain-confirm {
+    position: fixed;
+    z-index: 80;
+    width: max-content;
+    max-width: min(18rem, calc(100vw - 1rem));
+    padding: 0.55rem 0.7rem;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--bg-elevated);
+    color: var(--fg);
+    box-shadow: var(--shadow);
+    font-size: 0.75rem;
+    line-height: 1.45;
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+  }
+
+  .explain-confirm p {
+    margin: 0;
+  }
+
+  .explain-confirm-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.35rem;
   }
 
   .jump-nav {
@@ -2545,11 +2651,6 @@
     width: 32px;
     padding: 0.25rem 0;
     border-right: 1px solid var(--border);
-  }
-
-  .file-rail-spacer {
-    flex: 1;
-    min-height: 0.35rem;
   }
 
   .file-rail-btn {

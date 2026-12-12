@@ -160,6 +160,9 @@ export const shell = {
     'shell.compare.index': 'Index',
     'shell.compare.sourceBranch': 'Source branch',
     'shell.compare.targetBranch': 'Branch to compare',
+    'shell.compare.explain': 'Explain this diff',
+    'shell.compare.explainTitle': 'Explain diff',
+    'shell.compare.explainConfirm': 'Open a chat that explains this diff?',
 
     'shell.review.add': 'Add a comment',
     'shell.review.createChat': 'Create chat',
@@ -395,6 +398,9 @@ export const shell = {
     'shell.compare.index': 'Индекс',
     'shell.compare.sourceBranch': 'Исходная ветка',
     'shell.compare.targetBranch': 'Ветка для сравнения',
+    'shell.compare.explain': 'Объяснить этот diff',
+    'shell.compare.explainTitle': 'Объяснение diff',
+    'shell.compare.explainConfirm': 'Открыть чат с объяснением этого diff?',
 
     'shell.review.add': 'Добавить замечание',
     'shell.review.createChat': 'Создать чат',

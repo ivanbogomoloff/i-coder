@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Copy, MessageSquarePlus, Send } from 'lucide-svelte';
   import { onDestroy, tick } from 'svelte';
   import { get } from 'svelte/store';
   import {
@@ -26,6 +27,7 @@
     reviewLineCounts,
     reviewState,
   } from '../lib/git/review-threads';
+  import { appendMention } from '../lib/stores/composer';
   import CompareFile from './CompareFile.svelte';
   import CompareReviewCard from './CompareReviewCard.svelte';
   import ContextMenu, { type MenuItem } from './ContextMenu.svelte';
@@ -57,6 +59,7 @@
       {
         id: 'create-chat',
         label: $t('shell.review.createChat'),
+        icon: MessageSquarePlus,
         onclick: () => {
           target.reveal();
           openReviewDraft({
@@ -69,8 +72,21 @@
         },
       },
       {
+        id: 'add-chat',
+        label: $t('editor.addToChat'),
+        icon: Send,
+        onclick: () => {
+          if (target.selected) {
+            appendMention({ path: target.path, startLine: target.line, endLine: target.endLine });
+          } else {
+            appendMention(target.path);
+          }
+        },
+      },
+      {
         id: 'copy',
         label: $t('shell.review.copy'),
+        icon: Copy,
         onclick: () => {
           void navigator.clipboard.writeText(target.copyText).catch(() => {});
         },

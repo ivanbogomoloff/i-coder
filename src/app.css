@@ -584,6 +584,32 @@ a {
   display: none;
 }
 
+/* Вне печати клон лежит за экраном, но с шириной: Mermaid снимает размеры до window.print(). */
+body.md-printing .md-print-mount {
+  display: block;
+  position: fixed;
+  left: -10000px;
+  top: 0;
+  width: 800px;
+  background: #fff;
+}
+
+body.md-printing .md-print-mount .keep-alive,
+body.md-printing .md-print-mount .plan-panel,
+body.md-printing .md-print-mount .plan-panel .layer,
+body.md-printing .md-print-mount .body,
+body.md-printing .md-print-mount .md-preview,
+body.md-printing .md-print-mount .markdown-body {
+  position: static;
+  inset: auto;
+  width: auto;
+  height: auto;
+  max-height: none;
+  overflow: visible;
+  flex: none;
+  contain: none;
+}
+
 @media print {
   html:has(body.md-printing),
   body.md-printing,
@@ -602,6 +628,9 @@ a {
 
   body.md-printing .md-print-mount {
     display: block !important;
+    position: static !important;
+    left: auto !important;
+    top: auto !important;
     width: 100%;
     background: #fff;
     color: #1f2328;
@@ -663,6 +692,17 @@ a {
     color: #1f2328 !important;
   }
 
+  body.md-printing .md-print-mount .md-preview,
+  body.md-printing .md-print-mount .plan-overview {
+    --tok-keyword: #cf222e !important;
+    --tok-string: #0a3069 !important;
+    --tok-comment: #6e7781 !important;
+    --tok-number: #0550ae !important;
+    --tok-function: #8250df !important;
+    --tok-type: #953800 !important;
+    --tok-tag: #116329 !important;
+  }
+
   body.md-printing .md-print-mount .md-preview {
     --preview-fg: #1f2328 !important;
     --preview-muted: #656d76 !important;
@@ -672,13 +712,6 @@ a {
     --preview-link: #0969da !important;
     --preview-border: #d0d7de !important;
     --preview-row-alt: #f6f8fa !important;
-    --tok-keyword: #cf222e !important;
-    --tok-string: #0a3069 !important;
-    --tok-comment: #6e7781 !important;
-    --tok-number: #0550ae !important;
-    --tok-function: #8250df !important;
-    --tok-type: #953800 !important;
-    --tok-tag: #116329 !important;
     background: #fff !important;
     color: #1f2328 !important;
   }

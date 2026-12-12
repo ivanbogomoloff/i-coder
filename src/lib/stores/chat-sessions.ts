@@ -66,6 +66,8 @@ export type ChatSession = {
   createdAt?: number;
   /** Append merge-conflict resolve rules to the agent system prompt for this tab. */
   conflictResolve?: boolean;
+  /** Ask-only tab that explains the open git diff with its own system prompt. */
+  explainDiff?: boolean;
   /** HTTP-client tab: locked agent mode and the HTTP system prompt. */
   httpClient?: HttpClientSession;
   /** Database tab: locked agent mode and the database system prompt. */
@@ -131,6 +133,8 @@ export type OpenChatRequest = {
   title: string;
   /** Merge-conflict resolve session: agent mode + conflict system postfix. */
   conflictResolve?: boolean;
+  /** Explain-diff session: Ask mode and the explain-diff system prompt. */
+  explainDiff?: boolean;
   /** HTTP-client tab opened from a `.http` file. */
   httpClient?: HttpClientSession;
   /** Database tab opened from the database module. */
@@ -148,6 +152,7 @@ export function requestOpenChat(
   title: unknown = '',
   opts?: {
     conflictResolve?: boolean;
+    explainDiff?: boolean;
     send?: boolean;
     mentions?: ChatMention[];
     httpClient?: HttpClientSession;
@@ -161,6 +166,7 @@ export function requestOpenChat(
     prompt: text,
     title: tab,
     ...(opts?.conflictResolve ? { conflictResolve: true } : {}),
+    ...(opts?.explainDiff ? { explainDiff: true } : {}),
     ...(opts?.httpClient ? { httpClient: opts.httpClient } : {}),
     ...(opts?.dbClient ? { dbClient: opts.dbClient } : {}),
     ...(opts?.send ? { send: true } : {}),
@@ -484,6 +490,7 @@ export type ArchivedChatOpen = {
   fileProtocol: FileEditMode;
   pinnedSkillIds?: string[];
   conflictResolve?: boolean;
+  explainDiff?: boolean;
   httpClient?: HttpClientSession;
   dbClient?: DbClientSession;
   tokenUsage?: SessionTokenUsage;
@@ -503,12 +510,17 @@ export function openArchivedChatSession(snapshot: ArchivedChatOpen): string {
     plan: snapshot.plan ? structuredClone(snapshot.plan) : null,
     draftText: '',
     modelId: snapshot.modelId,
-    mode: httpClient || dbClient ? 'agent' : normalizeChatMode(snapshot.mode, get(chatMode)),
+    mode: httpClient || dbClient
+      ? 'agent'
+      : snapshot.explainDiff
+        ? 'ask'
+        : normalizeChatMode(snapshot.mode, get(chatMode)),
     request: cloneRequest(snapshot.request),
     title: snapshot.title.trim(),
     fileProtocol: snapshot.fileProtocol === 'line-patches' ? 'line-patches' : 'search-replace',
     ...(snapshot.pinnedSkillIds?.length ? { pinnedSkillIds: [...snapshot.pinnedSkillIds] } : {}),
     ...(snapshot.conflictResolve ? { conflictResolve: true } : {}),
+    ...(snapshot.explainDiff ? { explainDiff: true } : {}),
     ...(httpClient ? { httpClient } : {}),
     ...(dbClient ? { dbClient } : {}),
     ...(snapshot.tokenUsage ? { tokenUsage: { ...snapshot.tokenUsage } } : {}),
@@ -692,6 +704,7 @@ function normalizeSession(raw: unknown, mode: ChatMode, request: ModelRequestSet
       ? session.createdAt
       : undefined;
   const conflictResolve = session.conflictResolve === true;
+  const explainDiff = session.explainDiff === true;
   const httpClient = normalizeHttpClient(session.httpClient);
   const dbClient = normalizeDbClient(session.dbClient);
   const fileProtocol: FileEditMode = session.fileProtocol === 'line-patches' ? 'line-patches' : 'search-replace';
@@ -704,13 +717,14 @@ function normalizeSession(raw: unknown, mode: ChatMode, request: ModelRequestSet
     plan,
     draftText,
     modelId,
-    mode: httpClient || dbClient ? 'agent' : sessionMode,
+    mode: httpClient || dbClient ? 'agent' : explainDiff ? 'ask' : sessionMode,
     request: sessionRequest,
     title,
     fileProtocol,
     ...(createdAt ? { createdAt } : {}),
     ...(pinnedSkillIds.length ? { pinnedSkillIds } : {}),
     ...(conflictResolve ? { conflictResolve: true } : {}),
+    ...(explainDiff ? { explainDiff: true } : {}),
     ...(httpClient ? { httpClient } : {}),
     ...(dbClient ? { dbClient } : {}),
     ...(tokenUsage ? { tokenUsage } : {}),
@@ -854,6 +868,26 @@ export function writeSessionPinnedSkills(sessionId: string, ids: string[]) {
   touch();
 }
 
+export function readSessionExplainDiff(sessionId: string): boolean {
+  return sessionById(sessionId)?.explainDiff === true;
+}
+
+export function writeSessionExplainDiff(sessionId: string, explainDiff: boolean) {
+  const session = sessionById(sessionId);
+  if (!session) return;
+  const next = explainDiff === true;
+  if (!!session.explainDiff === next) return;
+  chatSessions.update((sessions) =>
+    sessions.map((item) => {
+      if (item.id !== sessionId) return item;
+      if (next) return { ...item, explainDiff: true, mode: 'ask' };
+      const { explainDiff: _drop, ...rest } = item;
+      return rest;
+    }),
+  );
+  touch();
+}
+
 export function readSessionConflictResolve(sessionId: string): boolean {
   return sessionById(sessionId)?.conflictResolve === true;
 }
@@ -937,7 +971,12 @@ export function writeSessionDbClient(sessionId: string, dbClient: DbClientSessio
 export function writeSessionMode(sessionId: string, mode: ChatMode) {
   const session = sessionById(sessionId);
   if (!session) return;
-  const nextMode = (session.httpClient || session.dbClient) && mode !== 'agent' ? 'agent' : mode;
+  const nextMode =
+    (session.httpClient || session.dbClient) && mode !== 'agent'
+      ? 'agent'
+      : session.explainDiff && mode !== 'ask'
+        ? 'ask'
+        : mode;
   if (session.mode !== nextMode) {
     chatSessions.update((sessions) =>
       sessions.map((item) => (item.id === sessionId ? { ...item, mode: nextMode } : item)),

@@ -40,6 +40,7 @@
   import { hasGitStore, openGitHistory, revertFile, stagedPathsStore } from '../lib/git/repo';
   import { openWorktreeDiff } from '../lib/git/diff-tab';
   import { pickNewFileExtension } from '../lib/fs/new-file-name';
+  import { importLocalFiles } from '../lib/fs/import-file';
   import { resolveSaveAsPath } from '../lib/fs/paste-tab';
   import {
     externalPreviewKind,
@@ -155,6 +156,9 @@
   let promptUserInteracted = $state(false);
   let promptResolver: ((path: string | null) => void) | null = null;
   let promptTitleOverride = $state<string | null>(null);
+
+  let importParent = $state('');
+  let fileInputEl = $state<HTMLInputElement | null>(null);
 
   /** Открыта, если развернута и её дети загружены: иначе стрелка расходится с содержимым. */
   function isDirOpen(node: FsNode): boolean {
@@ -540,6 +544,26 @@
     }
   }
 
+  function onAddFile() {
+    importParent = targetDirForNode(menuTarget);
+    closeMenu();
+    fileInputEl?.click();
+  }
+
+  async function onFilesPicked(e: Event) {
+    const input = e.currentTarget as HTMLInputElement;
+    const files = input.files ? [...input.files] : [];
+    input.value = '';
+    if (!files.length) return;
+    const dir = importParent;
+    try {
+      const paths = await importLocalFiles(dir, files);
+      for (const path of paths) onOpen(path);
+    } catch (err) {
+      reportToastError(onToast, err);
+    }
+  }
+
   async function onDelete() {
     if (!menuTarget) return;
     const target = menuTarget;
@@ -680,6 +704,7 @@
     const actionItems: MenuLeaf[] = [
       { id: 'new-file', label: $t('editor.tree.newFile'), onclick: () => openPrompt('new-file') },
       { id: 'new-folder', label: $t('editor.tree.newFolder'), onclick: () => openPrompt('new-folder') },
+      { id: 'add-file', label: $t('editor.tree.addFile'), onclick: onAddFile },
     ];
     if (canPreviewTarget) {
       actionItems.push({ id: 'preview', label: $t('editor.preview'), onclick: onPreview });
@@ -917,6 +942,15 @@
 
 <ContextMenu open={menuOpen} x={menuX} y={menuY} items={menuItems} onClose={closeMenu} />
 
+<input
+  bind:this={fileInputEl}
+  class="file-picker"
+  type="file"
+  multiple
+  tabindex="-1"
+  onchange={(e) => void onFilesPicked(e)}
+/>
+
 <Dialog
   open={promptOpen}
   title={promptTitle}
@@ -952,6 +986,18 @@
 
 
 <style>
+  .file-picker {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+
   .wrap {
     min-height: 100%;
   }

@@ -2,6 +2,7 @@
 const en = {
   'chat.action.cancel': 'Cancel',
   'chat.action.copy': 'Copy',
+  'chat.action.retry': 'Retry',
   'chat.code.copy': 'Copy',
   'chat.code.insert': 'Insert into project',
   'chat.code.copied': 'Copied',
@@ -244,6 +245,7 @@ const en = {
 const ru: { [K in keyof typeof en]: string } = {
   'chat.action.cancel': 'Отмена',
   'chat.action.copy': 'Копировать',
+  'chat.action.retry': 'Повторить',
   'chat.code.copy': 'Скопировать',
   'chat.code.insert': 'Вставить в проект',
   'chat.code.copied': 'Скопировано',
