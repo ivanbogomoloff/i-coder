@@ -9,15 +9,20 @@ import {
   chatSessions,
   closeOtherChatSessions,
   createChatSession,
+  createReviewSession,
   normalizeProjectChat,
   openArchivedChatSession,
   openChatRequest,
   readSessionMessages,
+  readSessionReview,
   readSessionTokenUsage,
   recordSessionTokenUsage,
   requestOpenChat,
   resetChatSessions,
+  removeReviewSession,
+  replaceProjectChat,
   resetSessionTokenUsage,
+  snapshotProjectChat,
   sessionTitle,
   switchChatSession,
   writeSessionDbClient,
@@ -677,5 +682,46 @@ describe('session token usage', () => {
     });
     expect(readSessionTokenUsage(opened)?.requests).toBe(3);
     expect(readSessionTokenUsage(opened)?.billableTokens).toBe(330);
+  });
+});
+
+describe('review sessions', () => {
+  it('stays out of the saved chat and survives a project reload', () => {
+    resetChatSessions();
+    const visible = get(activeChatSessionId);
+    const mode = get(chatMode);
+    const reviewId = createReviewSession({ path: 'src/a.ts', side: 'new', line: 4, lineText: 'const x = 1' });
+    try {
+      expect(readSessionReview(reviewId)?.line).toBe(4);
+      const snap = snapshotProjectChat();
+      expect(snap.sessions.some((session) => session.id === reviewId)).toBe(false);
+      expect(snap.activeId).toBe(visible);
+      switchChatSession(reviewId);
+      expect(get(activeChatSessionId)).toBe(visible);
+      writeSessionMode(reviewId, mode === 'ask' ? 'agent' : 'ask');
+      expect(get(chatMode)).toBe(mode);
+      writeSessionPlan(reviewId, { markdown: '# План', tasks: [], status: 'ready' });
+      expect(get(ui).openTabs.includes(planTabId(reviewId))).toBe(false);
+      replaceProjectChat(snap);
+      expect(get(chatSessions).some((session) => session.id === reviewId)).toBe(true);
+      expect(get(activeChatSessionId)).toBe(visible);
+    } finally {
+      removeReviewSession(reviewId);
+    }
+  });
+
+  it('is not closed together with the other chat tabs', () => {
+    resetChatSessions();
+    const visible = get(activeChatSessionId);
+    const reviewId = createReviewSession({ path: 'a.ts', side: 'old', line: 1, lineText: '' });
+    const extra = createChatSession();
+    try {
+      closeOtherChatSessions(visible);
+      expect(get(chatSessions).some((session) => session.id === reviewId)).toBe(true);
+      expect(get(chatSessions).some((session) => session.id === extra)).toBe(false);
+      expect(get(chatSessions).some((session) => session.id === visible)).toBe(true);
+    } finally {
+      removeReviewSession(reviewId);
+    }
   });
 });

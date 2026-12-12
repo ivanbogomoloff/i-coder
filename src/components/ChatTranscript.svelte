@@ -1,0 +1,1627 @@
+<script lang="ts">
+  import { getWorkspace, revealTreePath } from '../lib/fs/store';
+  import { showTab } from '../lib/fs/editor';
+  import { stripCodeIndexBlocks } from '../lib/agent/code-index-block';
+  import { openSessionDbQuery } from '../lib/db/agent-run';
+  import { workspaceRootOf } from '../lib/fs/preview';
+  import { isDesktop } from '../lib/platform/detect';
+  import { openTerminal, writeTerminal } from '../lib/terminal/sessions';
+  import { pendingIndexSearch } from '../lib/stores/index-search';
+  import { ui } from '../lib/stores/app';
+  import { intlLocale, locale, t } from '../lib/i18n';
+  import { focusExistingPlanTab, openArchivedPlan, planState } from '../lib/stores/plan';
+  import { getArchivedPlan, planArchiveIds } from '../lib/stores/plan-archive';
+  import { extractPlanMarkdown, planChatPreview } from '../lib/agent/plan-checklist';
+  import {
+    parseDisplaySegments,
+    formatActionXml,
+    dbQueryText,
+    searchQueryLabel,
+    hasDoneTag,
+    segmentsForFinalReply,
+    type DisplaySegment,
+  } from '../lib/agent/display-segments';
+  import {
+    formatHistoryFromGroups,
+    groupMessagesForDisplay,
+    isFinalAssistantMessage,
+    type DisplayGroup,
+  } from '../lib/agent/chat-groups';
+  import { buildAnswerDisplayItems, type AnswerDisplayItem } from '../lib/agent/answer-display';
+  import { agentTurnDiff } from '../lib/agent/agent-review';
+  import { openAgentDiff } from '../lib/git/diff-tab';
+  import {
+    buildActivityGroups,
+    isExploreOnlyActivity,
+    latestActivityStatus,
+    switchModeStatus,
+    type ActivityGroup,
+  } from '../lib/agent/activity-groups';
+  import {
+    isProviderHttpErrorStatus,
+    providerChatErrorShowsCode,
+  } from '../lib/llm/client';
+  import type { StreamPhase } from '../lib/llm/icoder-stream';
+  import {
+    AlertTriangle,
+    ArrowRightLeft,
+    Braces,
+    CodeXml,
+    Copy,
+    File,
+    FileText,
+    Folder,
+    GitCompare,
+    Pencil,
+    Plus,
+    Repeat,
+    Search,
+    Terminal,
+    X,
+  } from 'lucide-svelte';
+  import type { ChatMessage as ChatMsg, ChatMode, ContextItem } from '../lib/types';
+  import type { DbClientSession } from '../lib/stores/chat-sessions';
+  import { productFeatures } from '../lib/product/features';
+  import { openPaymentsPage } from '../lib/payments/open';
+  import { isPersonalDataChatError } from '../lib/llm/personal-data-files';
+  import { formatAskAnswersForCopy } from '../lib/chat/answer-options';
+  import { reportToastError, type ToastHandler } from '../lib/toast';
+  import ChatMessage from './ChatMessage.svelte';
+  import ChatPaywallMessage from './ChatPaywallMessage.svelte';
+
+  let {
+    messages,
+    streaming = '',
+    busy = false,
+    stopCooldown = false,
+    mode,
+    phase = null,
+    toolLine = null,
+    dbClientSession = null,
+    interactive = true,
+    answers = false,
+    onOpenFile = () => {},
+    onToast,
+    onPickAnswer,
+    onRetry,
+    onShowPersonalData,
+    personalDataBusy = false,
+  }: {
+    messages: ChatMsg[];
+    streaming?: string;
+    busy?: boolean;
+    stopCooldown?: boolean;
+    mode: ChatMode;
+    phase?: StreamPhase | null;
+    toolLine?: string | null;
+    dbClientSession?: DbClientSession | null;
+    /** Review threads render the same controls but do not open editor tabs. */
+    interactive?: boolean;
+    answers?: boolean;
+    onOpenFile?: (path: string) => void;
+    onToast: ToastHandler;
+    onPickAnswer?: (option: string) => void;
+    onRetry?: (errorId: string) => void;
+    onShowPersonalData?: (errorId: string) => void;
+    personalDataBusy?: boolean;
+  } = $props();
+
+  const shownPhase = $derived(phase);
+  const canPickAnswer = $derived(answers);
+
+  let phaseWaitStartedAt = $state(0);
+  let phaseWaitNow = $state(0);
+  let expandedContextId = $state<string | null>(null);
+
+  function formatPhaseWait(ms: number): string {
+    const total = Math.max(0, Math.floor(ms / 1000));
+    const minutes = Math.floor(total / 60);
+    const seconds = total % 60;
+    if (minutes < 1) return $t('chat.time.seconds', { seconds });
+    return $t('chat.time.minutesSeconds', { minutes, seconds });
+  }
+
+  function isVisionPhaseMessage(message: string): boolean {
+    return (
+      message === 'Распознаю изображение…' ||
+      message === 'Распознаю изображение...' ||
+      message === 'Reading the image...' ||
+      message === 'Reading the image…' ||
+      message === $t('chat.phase.vision')
+    );
+  }
+
+  function isStockPhaseMessage(message: string): boolean {
+    return (
+      message === 'Анализ задачи...' ||
+      message === 'Analyzing the task...' ||
+      message === 'Рассуждение модели...' ||
+      message === 'Model is reasoning...' ||
+      message === 'Формирование ответа...' ||
+      message === 'Writing the reply...' ||
+      message === $t('chat.phase.thinking') ||
+      message === $t('chat.phase.reasoning') ||
+      message === $t('chat.phase.generating')
+    );
+  }
+
+  function phaseLabel(p: StreamPhase): string {
+    const raw = p.message?.trim() ?? '';
+    const base = isVisionPhaseMessage(raw)
+      ? $t('chat.phase.vision')
+      : !raw || isStockPhaseMessage(raw)
+        ? p.phase === 'reasoning'
+          ? $t('chat.phase.reasoning')
+          : p.phase === 'generating'
+            ? $t('chat.phase.generating')
+            : $t('chat.phase.thinking')
+        : raw;
+    if (phaseWaitStartedAt <= 0) return base;
+    const elapsed = Math.max(0, phaseWaitNow - phaseWaitStartedAt);
+    return $t('chat.phase.withWait', {
+      base: base.replace(/\.\.\.$/, ''),
+      wait: formatPhaseWait(elapsed),
+    });
+  }
+
+  $effect(() => {
+    if (!shownPhase) {
+      phaseWaitStartedAt = 0;
+      return;
+    }
+    phaseWaitStartedAt = Date.now();
+    phaseWaitNow = phaseWaitStartedAt;
+    const timer = setInterval(() => {
+      phaseWaitNow = Date.now();
+    }, 1000);
+    return () => clearInterval(timer);
+  });
+
+  function openPath(path: string) {
+    if (!interactive || !path) return;
+    onOpenFile(path);
+  }
+
+  function openPlan(planId: string) {
+    if (!interactive) return;
+    openArchivedPlan(planId);
+  }
+
+  function pickAnswer(option: string) {
+    if (!onPickAnswer || busy || stopCooldown) return;
+    const text = option.trim();
+    if (!text) return;
+    onPickAnswer(text);
+  }
+
+  function retryError(errorId: string) {
+    onRetry?.(errorId);
+  }
+
+  function showPersonalDataFiles(errorId: string) {
+    if (!interactive) return;
+    onShowPersonalData?.(errorId);
+  }
+
+  function toggleContext(id: string) {
+    expandedContextId = expandedContextId === id ? null : id;
+  }
+
+  function contextItemLabel(item: ContextItem): string {
+    if (item.kind === 'tree') return $t('chat.context.tree');
+    if (item.kind === 'compare') return $t('chat.context.compare');
+    if (item.kind === 'http') return $t('chat.context.http');
+    if (item.kind === 'plan') return $t('chat.context.plan');
+    const base = item.path.split('/').pop() ?? item.path;
+    if (item.kind === 'diff') return `${base} diff`;
+    if (item.kind === 'conflict') return $t('chat.context.conflicts', { base });
+    return base + (item.kind === 'directory' ? '/' : '');
+  }
+
+  function openContextItem(item: ContextItem) {
+    if (!interactive) return;
+    if (item.kind === 'tree' || item.kind === 'http') return;
+    if (item.kind === 'plan') {
+      focusExistingPlanTab();
+      return;
+    }
+    if (item.kind === 'compare') {
+      showTab(item.path);
+      return;
+    }
+    onOpenFile(item.path);
+  }
+
+  function contextItemTitle(item: ContextItem): string {
+    const parts = [item.path];
+    if (item.note) parts.push(item.note);
+    else if (item.status === 'truncated') parts.push($t('chat.context.truncated'));
+    else if (item.status === 'sample') parts.push($t('chat.context.sample'));
+    else if (item.status === 'ignored') parts.push($t('chat.context.ignored'));
+    return parts.join(' — ');
+  }
+
+  function hasContextWarn(item: ContextItem): boolean {
+    return item.status === 'truncated' || item.status === 'sample' || item.status === 'ignored';
+  }
+  function toolLabel(name?: string, content?: string) {
+    if (
+      name === 'plan_write_blocked' ||
+      (content &&
+        /Write (actions|tags) are (disabled|forbidden) in Plan mode|Write-теги в Plan mode запрещены|Write actions are disabled in Plan mode|Editing is unavailable in plan mode|В режиме плана редактирование недоступно/i.test(
+          content,
+        ))
+    ) {
+      return $t('chat.tool.writeBlocked');
+    }
+    if (name === 'plan_create_missing') {
+      return $t('chat.tool.planFilesMissing');
+    }
+    if (name === 'nudge') {
+      return $t('chat.tool.nudge');
+    }
+    switch (name) {
+      case 'read_file':
+        return $t('chat.tool.readFile');
+      case 'create_file':
+        return $t('chat.tool.createFile');
+      case 'edit_file':
+        return $t('chat.tool.editFile');
+      case 'list_directory':
+      case 'list_dir':
+        return $t('chat.tool.listDirectory');
+      case 'delete_directory':
+        return $t('chat.tool.deleteDirectory');
+      case 'delete_file':
+        return $t('chat.tool.deleteFile');
+      case 'rename_file':
+        return $t('chat.tool.renameFile');
+      case 'start_stage':
+        return $t('chat.tool.startStage');
+      case 'complete_stage':
+        return $t('chat.tool.completeStage');
+      case 'write_file':
+        return $t('chat.tool.writeFile');
+      case 'apply_patch':
+        return $t('chat.tool.applyPatch');
+      case 'run_command':
+        return $t('chat.tool.runCommand');
+      case 'switch_mode':
+        return $t('chat.activity.switchMode');
+      default:
+        return name ?? 'tool';
+    }
+  }
+
+  const PLAN_HIDDEN_WRITE_ACTIONS = new Set([
+    'create_file',
+    'edit_file',
+    'delete_directory',
+    'delete_file',
+    'rename_file',
+    'write_file',
+    'apply_patch',
+  ]);
+
+  function segmentsOf(content: string): DisplaySegment[] {
+    try {
+      return parseDisplaySegments(content);
+    } catch (e) {
+      console.error('Failed to parse chat history message:', e);
+      return [{ kind: 'text', body: content }];
+    }
+  }
+
+  function visibleSegments(content: string, hidePlanExtras: boolean): DisplaySegment[] {
+    return segmentsOf(content).filter((seg) => {
+      if (seg.kind === 'done' || seg.kind === 'context_tag') return false;
+      if (hidePlanExtras && seg.kind === 'text') return false;
+      if (
+        hidePlanExtras &&
+        seg.kind === 'action' &&
+        PLAN_HIDDEN_WRITE_ACTIONS.has(seg.name)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }
+
+  /** Final answer card: hide thought; promote it to body when there is no plain text. */
+  function answerVisibleSegments(
+    content: string,
+    hidePlanExtras: boolean,
+    isFinal: boolean,
+  ): DisplaySegment[] {
+    const segs = visibleSegments(content, hidePlanExtras);
+    if (!isFinal || hidePlanExtras) return segs;
+    return segmentsForFinalReply(segs);
+  }
+  const streamIsFinal = $derived(!!streaming && hasDoneTag(streaming));
+
+  const displayGroups = $derived(
+    groupMessagesForDisplay(messages, streamIsFinal),
+  );
+
+  const lastAnswerGroupIndex = $derived.by(() => {
+    for (let i = displayGroups.length - 1; i >= 0; i--) {
+      if (displayGroups[i].type === 'answer') return i;
+    }
+    return -1;
+  });
+
+  let expandedActivity = $state<Record<string, boolean>>({});
+  /** User toggles of Исследование / Правки. Missing key means the default. */
+  let activityDetailsChoice = $state<Record<string, boolean>>({});
+
+  function activitySectionOpen(key: string, defaultOpen: boolean): boolean {
+    return key in expandedActivity ? expandedActivity[key] : defaultOpen;
+  }
+
+  function toggleActivity(key: string, defaultOpen = false) {
+    expandedActivity = { ...expandedActivity, [key]: !activitySectionOpen(key, defaultOpen) };
+  }
+
+  function activityDetailsOpen(key: string, defaultOpen: boolean): boolean {
+    return key in activityDetailsChoice ? activityDetailsChoice[key] : defaultOpen;
+  }
+
+  function onActivityDetailsToggle(key: string, event: Event, defaultOpen: boolean) {
+    const el = event.currentTarget;
+    if (!(el instanceof HTMLDetailsElement)) return;
+    if (el.open === defaultOpen && !(key in activityDetailsChoice)) return;
+    activityDetailsChoice = { ...activityDetailsChoice, [key]: el.open };
+  }
+
+  function turnIdOf(list: { agentTurnId?: string }[]): string {
+    for (let i = list.length - 1; i >= 0; i--) {
+      const id = list[i]?.agentTurnId;
+      if (id) return id;
+    }
+    return '';
+  }
+
+  function openReviewedSql(sql: string) {
+    if (!interactive) return;
+    const client = dbClientSession;
+    if (!client || !sql.trim()) return;
+    void openSessionDbQuery({
+      connectionId: client.connectionId,
+      database: client.database,
+      sql,
+    }).catch((error: unknown) => console.warn('open sql', error));
+  }
+
+  async function openReviewedCommand(command: string) {
+    if (!interactive) return;
+    const text = command.trim();
+    if (!isDesktop() || !text) return;
+    const fs = getWorkspace();
+    const cwd = workspaceRootOf(
+      fs && 'rootPath' in fs && typeof fs.rootPath === 'string' ? { rootPath: fs.rootPath } : null,
+    );
+    if (!cwd) return;
+    ui.update((u) => ({ ...u, terminalVisible: true }));
+    try {
+      const id = await openTerminal({ kind: 'user', cwd, title: $t('chat.terminal.commandTitle') });
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      writeTerminal(id, text);
+    } catch (error) {
+      console.warn('open command', error);
+    }
+  }
+
+  function openReviewedFile(turnId: string, path: string) {
+    if (!interactive) return;
+    const diff = turnId ? agentTurnDiff(turnId, path) : null;
+    if (!diff) {
+      onOpenFile(path);
+      return;
+    }
+    openAgentDiff(path, turnId, diff.before, diff.after);
+  }
+
+  const FILE_OPEN_ACTIONS = new Set([
+    'create_file',
+    'edit_file',
+    'read_file',
+    'write_file',
+    'apply_patch',
+    'delete_file',
+    'delete_directory',
+    'rename_file',
+  ]);
+
+  const DIR_REVEAL_ACTIONS = new Set(['list_directory', 'list_dir']);
+
+  function actionIcon(name: string) {
+    switch (name) {
+      case 'edit_file':
+      case 'write_file':
+      case 'apply_patch':
+        return Pencil;
+      case 'create_file':
+        return Plus;
+      case 'delete_file':
+      case 'delete_directory':
+        return X;
+      case 'rename_file':
+        return ArrowRightLeft;
+      case 'search_code':
+        return Search;
+      case 'read_file':
+        return FileText;
+      case 'list_directory':
+      case 'list_dir':
+        return Folder;
+      case 'run_command':
+        return Terminal;
+      case 'switch_mode':
+        return Repeat;
+      default:
+        return File;
+    }
+  }
+
+  function actionTip(name: string, incomplete?: boolean): string {
+    const label = toolLabel(name);
+    return incomplete ? $t('chat.activity.incomplete', { label }) : label;
+  }
+
+  /** Rename rows store both sides as `from → to`. Open the file that exists now. */
+  function pathToOpen(path: string): string {
+    const arrow = path.lastIndexOf(' → ');
+    return arrow >= 0 ? path.slice(arrow + ' → '.length) : path;
+  }
+
+  function isExploreError(content?: string): boolean {
+    return !!content && /^Error\b/i.test(content.trim());
+  }
+
+  function textSegments(segs: DisplaySegment[]) {
+    return segs.filter((s): s is Extract<DisplaySegment, { kind: 'text' }> => s.kind === 'text');
+  }
+
+  function textItemsOf(items: AnswerDisplayItem[]) {
+    return items.filter(
+      (item): item is Extract<AnswerDisplayItem, { kind: 'text' }> => item.kind === 'text',
+    );
+  }
+
+  function thoughtBodies(items: AnswerDisplayItem[]): string[] {
+    return items.flatMap((item) =>
+      item.kind === 'thought' && item.body.trim() ? [item.body.trim()] : [],
+    );
+  }
+
+  /** Short plain preview of the plan attached to this answer, not the tab that is open now. */
+  function planCardPreview(planId: string | undefined, content: string, archiveIds: Set<string>): string {
+    const archived = planId && archiveIds.has(planId) ? getArchivedPlan(planId)?.plan.markdown.trim() ?? '' : '';
+    const markdown = archived || (content ? extractPlanMarkdown(content) : '');
+    return planChatPreview(markdown);
+  }
+
+  function actionsOf(segs: DisplaySegment[]) {
+    return segs.flatMap((s) => (s.kind === 'action' ? [{ name: s.name, path: s.path }] : []));
+  }
+
+  /** Assistant message plus tool results that belong to it, for the activity toggle. */
+  function messageWithFollowingTools(m: ChatMsg): ChatMsg[] {
+    const msgs = messages;
+    const idx = msgs.findIndex((x) => x.id === m.id);
+    if (idx < 0) return [m];
+    const out = [m];
+    for (let i = idx + 1; i < msgs.length; i++) {
+      if (msgs[i].role !== 'tool') break;
+      out.push(msgs[i]);
+    }
+    return out;
+  }
+
+  const liveTurnMessages = $derived.by(() => {
+    if (!busy) return [] as ChatMsg[];
+    const msgs = messages;
+    let start = 0;
+    for (let i = msgs.length - 1; i >= 0; i--) {
+      if (msgs[i].role === 'user') {
+        start = i + 1;
+        break;
+      }
+    }
+    return msgs.slice(start);
+  });
+
+  const liveTurnIds = $derived(new Set(liveTurnMessages.map((m) => m.id)));
+
+  const liveActivityItems = $derived.by(() => {
+    if (!busy) return [] as AnswerDisplayItem[];
+    const turn = liveTurnMessages.slice();
+    if (streaming) {
+      turn.push({
+        id: 'stream',
+        role: 'assistant',
+        content: streaming,
+        planReply: mode === 'plan' ? true : undefined,
+        createdAt: 0,
+      });
+    }
+    return buildAnswerDisplayItems(turn, (m) => visibleSegments(m.content, !!m.planReply));
+  });
+
+  const liveGroups = $derived(buildActivityGroups(liveActivityItems));
+
+  const activityLine = $derived.by(() => {
+    if (!busy) return null;
+    if (mode === 'plan') return toolLine;
+    if (toolLine) return toolLine;
+    if (streaming) {
+      return latestActivityStatus(actionsOf(visibleSegments(streaming, false)));
+    }
+    return latestActivityStatus(
+      liveActivityItems.flatMap((item) =>
+        item.kind === 'action' ? [{ name: item.seg.name, path: item.seg.path }] : [],
+      ),
+    );
+  });
+  /** Last answer group absorbs streaming content when stream is final. */
+  const streamMergedIntoAnswer = $derived.by(() => {
+    if (!streamIsFinal || !displayGroups.length) return false;
+    const last = displayGroups[displayGroups.length - 1];
+    return last.type === 'answer';
+  });
+  function answerMetaMessage(group: Extract<DisplayGroup, { type: 'answer' }>): ChatMsg | null {
+    for (let i = group.messages.length - 1; i >= 0; i--) {
+      const m = group.messages[i];
+      if (m.role === 'assistant' && isFinalAssistantMessage(m)) return m;
+    }
+    for (let i = group.messages.length - 1; i >= 0; i--) {
+      if (group.messages[i].role === 'assistant') return group.messages[i];
+    }
+    return null;
+  }
+
+  function groupKey(g: DisplayGroup, index: number): string {
+    if (g.type === 'single') return g.message.id;
+    return `answer:${g.messages.map((m) => m.id).join(',')}:${index}`;
+  }
+
+  function pad2(n: number) {
+    return n < 10 ? `0${n}` : String(n);
+  }
+
+  /** Clock label under a message, same as the right-hand chat. */
+  function formatMsgTime(ts: number | undefined): string | null {
+    if (ts == null || !Number.isFinite(ts)) return null;
+    const d = new Date(ts);
+    if (Number.isNaN(d.getTime())) return null;
+    const now = new Date();
+    const sameDay =
+      d.getFullYear() === now.getFullYear() &&
+      d.getMonth() === now.getMonth() &&
+      d.getDate() === now.getDate();
+    const hm = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+    if (sameDay) return hm;
+    return `${pad2(d.getDate())}.${pad2(d.getMonth() + 1)} ${hm}`;
+  }
+
+  function formatMsgTimeTitle(ts: number | undefined): string {
+    if (ts == null || !Number.isFinite(ts)) return '';
+    const d = new Date(ts);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toLocaleString(intlLocale($locale));
+  }
+
+  function errorCodeLine(traceId: string | undefined | null): string {
+    const id = (traceId ?? '').trim() || '—';
+    return $t('chat.error.code', { id });
+  }
+
+  function messageCopyText(m: ChatMsg): string {
+    if (m.role === 'user') return m.displayContent ?? stripCodeIndexBlocks(m.content);
+    if (m.role === 'error' && providerChatErrorShowsCode(m)) {
+      return `${errorCodeLine(m.errorTraceId)}\n${m.content}`;
+    }
+    if (m.role === 'assistant') return formatAskAnswersForCopy(m.content);
+    return m.content;
+  }
+
+  async function copyMessage(m: ChatMsg) {
+    const text = messageCopyText(m);
+    if (!text.trim()) {
+      onToast($t('chat.toast.nothingToCopy'));
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      onToast($t('chat.toast.messageCopied'));
+    } catch (e) {
+      reportToastError(onToast, e);
+    }
+  }
+
+  async function copyAnswerGroup(group: Extract<DisplayGroup, { type: 'answer' }>) {
+    const text = formatHistoryFromGroups([{ type: 'answer', messages: group.messages }], toolLabel);
+    if (!text.trim()) {
+      onToast($t('chat.toast.nothingToCopy'));
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      onToast($t('chat.toast.messageCopied'));
+    } catch (e) {
+      reportToastError(onToast, e);
+    }
+  }
+</script>
+
+<div class="transcript">
+    {#snippet activityGroupList(groups: ActivityGroup[], turnId: string, listKey: string, defaultOpen: boolean, keepExploreErrors = false, thoughts: string[] = [])}
+      <div class="activity-groups">
+        {#if thoughts.length && !groups.some((group) => group.kind === 'explore')}
+          {@const detailsKey = `${listKey}:explore`}
+          <details
+            class="activity-group"
+            open={activityDetailsOpen(detailsKey, defaultOpen)}
+            ontoggle={(e) => onActivityDetailsToggle(detailsKey, e, defaultOpen)}
+          >
+            <summary>{$t('chat.activity.group.explore')} · {thoughts.length}</summary>
+            {#each thoughts as body, i (`${listKey}:thought:${i}`)}
+              <p class="plan-thought">{body}</p>
+            {/each}
+          </details>
+        {/if}
+        {#each groups as group (group.kind)}
+          {@const detailsKey = `${listKey}:${group.kind}`}
+          {@const groupThoughts = group.kind === 'explore' ? thoughts : []}
+          {@const visibleBlocks = group.blocks.filter((block) => {
+            if (!block.seg) return false;
+            if (!keepExploreErrors && group.kind === 'explore' && isExploreError(block.result?.content)) {
+              return false;
+            }
+            return true;
+          })}
+          {#if visibleBlocks.length || groupThoughts.length}
+          <details
+            class="activity-group"
+            open={activityDetailsOpen(detailsKey, defaultOpen)}
+            ontoggle={(e) => onActivityDetailsToggle(detailsKey, e, defaultOpen)}
+          >
+            <summary>{group.label} · {visibleBlocks.length + groupThoughts.length}</summary>
+            {#each groupThoughts as body, i (`${listKey}:thought:${i}`)}
+              <p class="plan-thought">{body}</p>
+            {/each}
+            {#each visibleBlocks as block (block.key)}
+              {#if block.seg}
+                {@const seg = block.seg}
+                {@const filePath = seg.path && FILE_OPEN_ACTIONS.has(seg.name) ? seg.path : ''}
+                {@const hasDiff = !!(
+                  filePath &&
+                  (seg.name === 'create_file' || seg.name === 'edit_file') &&
+                  turnId &&
+                  agentTurnDiff(turnId, filePath)
+                )}
+                {#if group.kind === 'switch'}
+                  {@const Icon = actionIcon(seg.name)}
+                  <div class="file-action-row flat">
+                    <span class="action-icon" title={actionTip(seg.name, seg.incomplete)}>
+                      <Icon size={14} />
+                    </span>
+                    <span class="action-path plain">{switchModeStatus(seg.path)}</span>
+                  </div>
+                {:else if group.kind === 'edit'}
+                  {@const Icon = actionIcon(seg.name)}
+                  <div class="file-action-row flat">
+                    <span class="action-icon" title={actionTip(seg.name, seg.incomplete)}>
+                      <Icon size={14} />
+                    </span>
+                    {#if seg.path}
+                      {#if filePath}
+                        <button
+                          class="action-path"
+                          type="button"
+                          title={seg.path}
+                          onclick={() => openPath(pathToOpen(filePath))}
+                        >
+                          {seg.path}
+                        </button>
+                      {:else}
+                        <span class="action-path plain" title={seg.path}>{seg.path}</span>
+                      {/if}
+                    {/if}
+                    {#if hasDiff}
+                      <button
+                        class="icon file-open-btn"
+                        type="button"
+                        title={$t('chat.activity.showDiff')}
+                        aria-label={$t('chat.activity.showDiff')}
+                        onclick={() => openReviewedFile(turnId, filePath)}
+                      >
+                        <GitCompare size={14} />
+                      </button>
+                    {/if}
+                  </div>
+                {:else}
+                  {@const Icon = actionIcon(seg.name)}
+                  <div class="file-action-row">
+                    <details class="xml-block action">
+                      <summary aria-label={actionTip(seg.name, seg.incomplete)}>
+                        <span class="action-icon" title={actionTip(seg.name, seg.incomplete)}>
+                          <Icon size={14} />
+                        </span>
+                        {#if seg.path}
+                          {#if filePath}
+                            <button
+                              class="action-path"
+                              type="button"
+                              title={seg.path}
+                              onclick={(e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                openPath(pathToOpen(filePath));
+                              }}
+                            >
+                              {seg.path}
+                            </button>
+                          {:else if seg.name === 'search_code'}
+                            {@const search = searchQueryLabel(seg.attrs)}
+                            <span class="action-path plain" title={search.title || seg.path}>
+                              {search.query || seg.path}
+                            </span>
+                          {:else if seg.name === 'db' && dbClientSession}
+                            {@const sql = dbQueryText(seg.attrs, seg.body)}
+                            {#if sql}
+                              <button
+                                class="action-path"
+                                type="button"
+                                title={sql}
+                                onclick={(e) => {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  openReviewedSql(sql);
+                                }}
+                              >
+                                {seg.path}
+                              </button>
+                            {:else}
+                              <span class="action-path plain" title={seg.path}>{seg.path}</span>
+                            {/if}
+                          {:else if DIR_REVEAL_ACTIONS.has(seg.name) && seg.path !== './'}
+                            <button
+                              class="action-path"
+                              type="button"
+                              title={seg.path}
+                              onclick={(e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                void revealTreePath(seg.path ?? '');
+                              }}
+                            >
+                              {seg.path}
+                            </button>
+                          {:else if seg.name === 'run_command' && isDesktop()}
+                            <button
+                              class="action-path"
+                              type="button"
+                              title={seg.path}
+                              onclick={(e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                void openReviewedCommand(seg.path ?? '');
+                              }}
+                            >
+                              {seg.path}
+                            </button>
+                          {:else}
+                            <span class="action-path plain" title={seg.path}>{seg.path}</span>
+                          {/if}
+                        {/if}
+                      </summary>
+                      <pre class="xml-body">{formatActionXml(seg)}</pre>
+                    </details>
+                  </div>
+                {/if}
+              {/if}
+            {/each}
+          </details>
+          {/if}
+        {/each}
+      </div>
+    {/snippet}
+    {#each displayGroups as g, gi (groupKey(g, gi))}
+      {#if g.type === 'answer'}
+        {@const meta = answerMetaMessage(g)}
+        {@const timeLabel = meta ? formatMsgTime(meta.createdAt) : null}
+        {@const attachStream = !!g.streamAttached && !!streaming}
+        {@const items = buildAnswerDisplayItems(g.messages, (m) =>
+          answerVisibleSegments(m.content, !!m.planReply, isFinalAssistantMessage(m)),
+        )}
+        {@const groups = buildActivityGroups(items)}
+        {@const textItems = textItemsOf(items)}
+        {@const streamText = attachStream
+          ? textSegments(answerVisibleSegments(streaming, mode === 'plan', true))
+          : []}
+        {@const activityKey = g.messages.map((m) => m.id).join(',')}
+        {@const planThoughts = g.messages.some((m) => m.planReply) ? thoughtBodies(items) : []}
+        {@const showActivityToggle =
+          (groups.length > 0 || planThoughts.length > 0) && !attachStream && !(g.unfinished && busy)}
+        {@const activityDefault = !!g.unfinished || (gi === lastAnswerGroupIndex && !busy)}
+        {@const activityOpen = activitySectionOpen(activityKey, activityDefault)}
+        {@const planMsg = [...g.messages]
+          .reverse()
+          .find((m) => !!m.planReply && isFinalAssistantMessage(m))}
+        {@const viewPlanId = planMsg?.planId}
+        {@const canViewPlan = !!viewPlanId && $planArchiveIds.has(viewPlanId)}
+        {@const planPreview = planMsg
+          ? planCardPreview(viewPlanId, planMsg.content, $planArchiveIds)
+          : ''}
+        {@const showPlanReady =
+          !textItems.length &&
+          !streamText.length &&
+          !!planMsg &&
+          (($planState?.tasks?.length ?? 0) > 0 ||
+            $planState?.status === 'ready' ||
+            canViewPlan ||
+            !!viewPlanId)}
+        {@const showExploreDone =
+          !g.unfinished &&
+          !attachStream &&
+          !textItems.length &&
+          !streamText.length &&
+          !showPlanReady &&
+          isExploreOnlyActivity(groups)}
+        {#if textItems.length || streamText.length || showActivityToggle || showPlanReady || canViewPlan}
+          <div class="msg assistant final" class:has-activity-toggle={showActivityToggle}>
+            {#if showActivityToggle}
+              <button
+                class="icon msg-ctx-btn"
+                class:active={activityOpen}
+                type="button"
+                title={$t('chat.activity.modelActions')}
+                aria-label={$t('chat.activity.modelActions')}
+                aria-pressed={activityOpen}
+                onclick={() => toggleActivity(activityKey, activityDefault)}
+              >
+                <CodeXml size={14} />
+              </button>
+            {/if}
+            <div class="role">{g.unfinished ? $t('chat.role.steps') : $t('chat.role.answer')}</div>
+            {#if activityOpen && showActivityToggle}
+              {@render activityGroupList(
+                groups,
+                turnIdOf(g.messages),
+                activityKey,
+                !!g.unfinished || (gi === lastAnswerGroupIndex && !busy),
+                !!g.unfinished,
+                planThoughts,
+              )}
+            {/if}
+            {#each textItems as item (item.key)}
+              <div class="body" class:final-body={!!item.finalBody}>
+                <ChatMessage
+                  role="assistant"
+                  text={item.body}
+                  onOpenFile={openPath}
+                  onPickAnswer={canPickAnswer && item.finalBody ? pickAnswer : undefined}
+                  answersDisabled={busy || stopCooldown}
+                />
+              </div>
+            {/each}
+            {#if showPlanReady}
+              <div class="body final-body">
+                <ChatMessage
+                  role="assistant"
+                  text={planPreview ? $t('chat.plan.composedWith', { preview: planPreview }) : $t('chat.plan.composed')}
+                />
+              </div>
+            {/if}
+            {#if canViewPlan && viewPlanId}
+              <div class="plan-view-actions">
+                <button
+                  class="btn btn-sm btn-ghost"
+                  type="button"
+                  onclick={() => openPlan(viewPlanId)}
+                >
+                  {$t('chat.plan.view')}
+                </button>
+              </div>
+            {/if}
+            {#if showExploreDone}
+              <div class="body final-body">
+                <ChatMessage role="assistant" text={$t('chat.explore.done')} />
+              </div>
+            {/if}
+            {#each streamText as seg, i (`stream:${i}`)}
+              <div class="body final-body">
+                <ChatMessage
+                  role="assistant"
+                  text={seg.body}
+                  complete={false}
+                  onOpenFile={openPath}
+                  onPickAnswer={canPickAnswer ? pickAnswer : undefined}
+                  answersDisabled
+                />
+              </div>
+            {/each}
+          {#if timeLabel}
+            <div class="msg-meta">
+              <span title={meta ? formatMsgTimeTitle(meta.createdAt) : undefined}>{timeLabel}</span>
+              <button
+                class="icon"
+                type="button"
+                title={$t('chat.action.copy')}
+                aria-label={$t('chat.action.copy')}
+                onclick={() => void copyAnswerGroup(g)}
+              >
+                <Copy size={14} />
+              </button>
+            </div>
+          {/if}
+          </div>
+        {/if}
+      {:else}
+        {@const m = g.message}
+        {#if m.role === 'error'}
+          {@const timeLabel = formatMsgTime(m.createdAt)}
+          {@const needsLogin = m.errorAction === 'login'}
+          {@const needsPay = m.errorAction === 'pay'}
+          {@const canRetry = !needsLogin && (isProviderHttpErrorStatus(m.errorStatus) || !!m.errorRetryable)}
+          {#if needsLogin}
+            <ChatPaywallMessage
+              content={m.content}
+              createdAt={m.createdAt}
+              traceId={m.errorTraceId}
+            />
+          {:else}
+            <div class="msg error" role="alert">
+              <div class="role">{$t('chat.role.error')}</div>
+              {#if providerChatErrorShowsCode(m)}
+                <div class="error-code">{errorCodeLine(m.errorTraceId)}</div>
+              {/if}
+              <div class="body error-body">{m.content}</div>
+              {#if isPersonalDataChatError(m)}
+                <div class="error-actions">
+                  <button
+                    class="btn btn-sm"
+                    type="button"
+                    disabled={personalDataBusy}
+                    onclick={() => void showPersonalDataFiles(m.id)}
+                  >
+                    {$t('chat.error.showPersonalData')}
+                  </button>
+                </div>
+              {/if}
+              {#if needsPay && $productFeatures.payments}
+                <div class="error-actions">
+                  <button
+                    class="btn btn-sm"
+                    type="button"
+                    onclick={() => openPaymentsPage()}
+                  >
+                    {$t('chat.error.topUp')}
+                  </button>
+                </div>
+              {/if}
+              {#if canRetry}
+                <div class="error-actions">
+                  <button
+                    class="btn btn-sm"
+                    type="button"
+                    disabled={busy || stopCooldown}
+                    onclick={() => void retryError(m.id)}
+                  >
+                    {$t('chat.error.retry')}
+                  </button>
+                </div>
+              {/if}
+              {#if timeLabel}
+                <div class="msg-meta">
+                  <span title={formatMsgTimeTitle(m.createdAt)}>{timeLabel}</span>
+                  <button
+                    class="icon"
+                    type="button"
+                    title={$t('chat.action.copy')}
+                    aria-label={$t('chat.action.copy')}
+                    onclick={() => void copyMessage(m)}
+                  >
+                    <Copy size={14} />
+                  </button>
+                </div>
+              {/if}
+            </div>
+          {/if}
+        {:else if m.role === 'assistant'}
+          {@const segs = visibleSegments(m.content, !!m.planReply)}
+          {@const texts = textSegments(segs)}
+          {@const groups = buildActivityGroups(
+            buildAnswerDisplayItems(messageWithFollowingTools(m), () => segs),
+          )}
+          {@const timeLabel = formatMsgTime(m.createdAt)}
+          {@const soloThoughts = m.planReply
+            ? segs.flatMap((seg) => (seg.kind === 'thought' && seg.body.trim() ? [seg.body.trim()] : []))
+            : []}
+          {@const showActivityToggle =
+            (groups.length > 0 || soloThoughts.length > 0) && !liveTurnIds.has(m.id)}
+          {@const activityDefault = !!m.planReply && (soloThoughts.length > 0 || groups.length > 0)}
+          {@const activityOpen = activitySectionOpen(m.id, activityDefault)}
+          {#if texts.length || (m.planReply && (soloThoughts.length > 0 || groups.length > 0))}
+            <div class="msg assistant" class:has-activity-toggle={showActivityToggle}>
+              {#if showActivityToggle}
+                <button
+                  class="icon msg-ctx-btn"
+                  class:active={activityOpen}
+                  type="button"
+                  title={$t('chat.activity.modelActions')}
+                  aria-label={$t('chat.activity.modelActions')}
+                  aria-pressed={activityOpen}
+                  onclick={() => toggleActivity(m.id, activityDefault)}
+                >
+                  <CodeXml size={14} />
+                </button>
+              {/if}
+              <div class="role">{$t('chat.role.coder')}</div>
+              {#if activityOpen && showActivityToggle}
+                {@render activityGroupList(
+                  groups,
+                  m.agentTurnId ?? '',
+                  m.id,
+                  activityDefault,
+                  false,
+                  soloThoughts,
+                )}
+              {/if}
+              {#each texts as seg, i (i)}
+                <div class="body">
+                  <ChatMessage
+                    role="assistant"
+                    text={seg.body}
+                    onOpenFile={openPath}
+                    onPickAnswer={
+                      canPickAnswer && isFinalAssistantMessage(m) ? pickAnswer : undefined
+                    }
+                    answersDisabled={busy || stopCooldown}
+                  />
+                </div>
+              {/each}
+              {#if timeLabel}
+                <div class="msg-meta">
+                  <span title={formatMsgTimeTitle(m.createdAt)}>{timeLabel}</span>
+                  <button
+                    class="icon"
+                    type="button"
+                    title={$t('chat.action.copy')}
+                    aria-label={$t('chat.action.copy')}
+                    onclick={() => void copyMessage(m)}
+                  >
+                    <Copy size={14} />
+                  </button>
+                </div>
+              {/if}
+            </div>
+          {/if}
+        {:else if m.role === 'user'}
+          {@const timeLabel = formatMsgTime(m.createdAt)}
+          <div class="msg user">
+            {#if m.contextItems?.length || m.indexPaths?.length}
+              <button
+                class="icon msg-ctx-btn"
+                type="button"
+                title={$t('chat.context.sent')}
+                aria-expanded={expandedContextId === m.id}
+                onclick={() => toggleContext(m.id)}
+              >
+                <Braces size={14} />
+              </button>
+            {/if}
+            <div class="role">{$t('chat.role.you')}</div>
+            {#if expandedContextId === m.id && (m.contextItems?.length || m.indexPaths?.length)}
+              <div class="ctx-badges">
+                {#each m.contextItems ?? [] as item, i (`${item.kind}:${item.path}:${i}`)}
+                  <span
+                    class="ctx-badge"
+                    class:warn={hasContextWarn(item)}
+                    class:ignored={item.status === 'ignored'}
+                    title={contextItemTitle(item)}
+                    role={item.kind === 'tree' ? undefined : 'link'}
+                    tabindex={item.kind === 'tree' ? undefined : 0}
+                    onclick={() => openContextItem(item)}
+                    onkeydown={(e) => {
+                      if (item.kind === 'tree') return;
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        openContextItem(item);
+                      }
+                    }}
+                  >
+                    {#if hasContextWarn(item)}
+                      <span class="ctx-warn-icon"><AlertTriangle size={11} /></span>
+                    {/if}
+                    {contextItemLabel(item)}
+                  </span>
+                {/each}
+                {#each m.indexPaths ?? [] as path, i (`index:${path}:${i}`)}
+                  {@const base = path.split('/').pop() ?? path}
+                  <span
+                    class="ctx-badge index"
+                    title={$t('chat.context.foundByIndex', { path })}
+                    role="link"
+                    tabindex={0}
+                    onclick={() => openPath(path)}
+                    onkeydown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        openPath(path);
+                      }
+                    }}
+                  >
+                    {base}
+                  </span>
+                {/each}
+              </div>
+            {/if}
+            <div class="body">
+              <ChatMessage
+                role="user"
+                text={m.displayContent ?? stripCodeIndexBlocks(m.content)}
+                parts={m.parts}
+                onOpenFile={openPath}
+              />
+            </div>
+            {#if m.imageCaption}
+              <details class="activity-group">
+                <summary>{$t('chat.vision.caption')}</summary>
+                <pre class="vision-caption">{m.imageCaption}</pre>
+              </details>
+            {/if}
+            {#if timeLabel}
+              <div class="msg-meta">
+                <span title={formatMsgTimeTitle(m.createdAt)}>{timeLabel}</span>
+                <button
+                  class="icon"
+                  type="button"
+                  title={$t('chat.action.copy')}
+                  aria-label={$t('chat.action.copy')}
+                  onclick={() => void copyMessage(m)}
+                >
+                  <Copy size={14} />
+                </button>
+              </div>
+            {/if}
+          </div>
+          {#if $pendingIndexSearch[m.id]}
+            <div class="phase-chip index-search" role="status" aria-live="polite">
+              <span class="phase-dot" aria-hidden="true"></span>
+              <span class="phase-text">{$t('chat.phase.thinking')}</span>
+            </div>
+          {/if}
+        {/if}
+      {/if}
+    {/each}
+    {#if streaming && !streamMergedIntoAnswer}
+      {@const final = hasDoneTag(streaming)}
+      {@const texts = textSegments(
+        answerVisibleSegments(streaming, mode === 'plan', final),
+      )}
+      {#if texts.length}
+        <div class="msg assistant" class:final>
+          <div class="role">{final ? $t('chat.role.answer') : $t('chat.role.coder')}</div>
+          {#each texts as seg, i (i)}
+            <div class="body" class:final-body={final}>
+              <ChatMessage
+                role="assistant"
+                text={seg.body}
+                complete={false}
+                onOpenFile={openPath}
+                onPickAnswer={canPickAnswer ? pickAnswer : undefined}
+                answersDisabled
+              />
+            </div>
+          {/each}
+        </div>
+      {/if}
+    {/if}
+    {#if busy && liveGroups.length}
+      {@render activityGroupList(liveGroups, turnIdOf(liveTurnMessages), 'live', true)}
+    {/if}
+    {#if shownPhase || (busy && activityLine)}
+      <div class="msg assistant phase-msg" data-phase={shownPhase?.phase ?? 'thinking'}>
+        <div class="role">{$t('chat.role.coder')}</div>
+        {#if shownPhase}
+          <div class="phase-chip" aria-live="polite">
+            <span class="phase-dot" aria-hidden="true"></span>
+            <span class="phase-text">{phaseLabel(shownPhase)}</span>
+          </div>
+        {/if}
+        {#if activityLine}
+          <div class="phase-detail">{activityLine}</div>
+        {/if}
+      </div>
+    {/if}
+</div>
+
+<style>
+
+  .transcript {
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+    min-width: 0;
+  }
+
+  .icon {
+    border: 0;
+    background: transparent;
+    color: var(--fg-muted);
+    display: inline-flex;
+    padding: 0.2rem;
+    cursor: pointer;
+  }
+
+  .icon.active {
+    color: var(--fg);
+  }
+  .msg {
+    min-width: 0;
+    max-width: 100%;
+    padding: 0.65rem 0.75rem;
+    border-radius: 0;
+    background: var(--bg);
+    border: 0;
+    border-bottom: 1px solid var(--border);
+    position: relative;
+  }
+
+  .msg.user {
+    background: var(--accent-muted);
+  }
+
+  .msg.error {
+    border-bottom-color: color-mix(in srgb, var(--danger) 45%, var(--border));
+    background: color-mix(in srgb, var(--bg) 85%, var(--danger));
+  }
+
+  .msg.error .role {
+    color: var(--danger);
+  }
+
+  .phase-msg {
+    background: color-mix(in srgb, var(--bg) 92%, var(--accent-muted));
+  }
+
+  .phase-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.88rem;
+    color: var(--fg-muted);
+    line-height: 1.45;
+  }
+
+  .phase-chip.index-search {
+    margin-top: 0.45rem;
+  }
+
+  .phase-dot {
+    width: 0.45rem;
+    height: 0.45rem;
+    border-radius: 50%;
+    background: var(--accent, #3b82f6);
+    flex-shrink: 0;
+    animation: phase-pulse 1.2s ease-in-out infinite;
+  }
+
+  .phase-msg[data-phase='reasoning'] .phase-dot {
+    background: color-mix(in srgb, var(--accent, #3b82f6) 70%, #a855f7);
+  }
+
+  .phase-msg[data-phase='generating'] .phase-dot {
+    background: color-mix(in srgb, var(--accent, #3b82f6) 60%, #22c55e);
+  }
+
+  .phase-text {
+    min-width: 0;
+  }
+
+  .phase-detail {
+    margin-top: 0.2rem;
+    max-width: 100%;
+    overflow: hidden;
+    color: var(--fg-muted);
+    font-size: 0.8rem;
+    line-height: 1.35;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  .msg.has-activity-toggle {
+    padding-right: 2.1rem;
+  }
+
+  .activity-groups {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    margin: 0.15rem 0 0.45rem;
+  }
+
+  .activity-group {
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 0.3rem 0.55rem;
+    background: color-mix(in srgb, var(--bg) 92%, var(--accent-muted));
+    color: var(--fg-muted);
+    font-size: 0.82rem;
+  }
+
+  .activity-group > summary {
+    cursor: pointer;
+    font-weight: 500;
+  }
+
+  .plan-thought {
+    margin: 0.35rem 0 0.15rem;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+
+  .vision-caption {
+    margin: 0.35rem 0 0.15rem;
+    white-space: pre-wrap;
+    word-break: break-word;
+    font: inherit;
+  }
+
+  @keyframes phase-pulse {
+    0%,
+    100% {
+      opacity: 0.35;
+      transform: scale(0.85);
+    }
+    50% {
+      opacity: 1;
+      transform: scale(1.15);
+    }
+  }
+
+  .error-code {
+    margin-bottom: 0.35rem;
+    font-size: 0.78rem;
+    line-height: 1.4;
+    color: var(--fg-muted);
+    word-break: break-all;
+  }
+
+  .error-body {
+    white-space: pre-wrap;
+    color: color-mix(in srgb, var(--danger) 70%, var(--fg));
+    font-size: 0.88rem;
+    line-height: 1.45;
+    max-width: 100%;
+    min-width: 0;
+    overflow-x: hidden;
+    overflow-wrap: anywhere;
+  }
+
+  .plan-view-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    margin-top: 0.35rem;
+  }
+
+  .error-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    margin-top: 0.55rem;
+  }
+
+  .msg-meta {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.35rem;
+    margin-top: 0.4rem;
+    font-size: 0.7rem;
+    color: var(--fg-muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .msg-ctx-btn {
+    position: absolute;
+    top: 0.45rem;
+    right: 0.5rem;
+  }
+
+  .ctx-badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    margin: 0.15rem 0 0.45rem;
+    padding-right: 1.5rem;
+  }
+
+  .ctx-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.2rem;
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    padding: 0.05rem 0.4rem;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: color-mix(in srgb, var(--bg) 70%, var(--accent-muted));
+    color: var(--fg);
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    line-height: 1.4;
+    cursor: pointer;
+    user-select: none;
+    white-space: nowrap;
+  }
+
+  .ctx-badge:hover {
+    border-color: var(--accent);
+  }
+
+  .ctx-badge.warn {
+    border-color: color-mix(in srgb, #c9a227 55%, var(--border));
+    color: color-mix(in srgb, #c9a227 80%, var(--fg));
+  }
+
+  .ctx-badge.ignored {
+    opacity: 0.65;
+    text-decoration: line-through;
+  }
+
+  :global(.ctx-warn-icon) {
+    flex-shrink: 0;
+    display: inline-flex;
+  }
+
+  .msg.final {
+    border-bottom-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+    background: color-mix(in srgb, var(--bg) 70%, var(--accent-muted));
+  }
+
+  .role {
+    font-size: 0.7rem;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--fg-muted);
+    margin-bottom: 0.3rem;
+  }
+
+  .body {
+    font-size: 0.9rem;
+    line-height: 1.45;
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .body.final-body {
+    font-size: 0.95rem;
+    color: var(--fg);
+    margin-top: 0.35rem;
+  }
+
+  .file-action-row {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    min-width: 0;
+  }
+
+  .file-action-row.flat {
+    margin: 0.15rem -0.25rem 0;
+    padding: 0.12rem 0.25rem;
+    border-radius: 4px;
+    gap: 0.4rem;
+  }
+
+  .file-action-row.flat:hover {
+    background: color-mix(in srgb, var(--fg) 8%, transparent);
+  }
+
+  .file-action-row > .xml-block {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .file-open-btn {
+    flex-shrink: 0;
+  }
+
+  .xml-block {
+    margin: 0.25rem 0 0.5rem;
+    font-size: 0.82rem;
+    color: var(--fg-muted);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 0.35rem 0.5rem;
+    background: color-mix(in srgb, var(--bg) 80%, var(--accent-muted));
+  }
+
+  .xml-block.action {
+    margin: 0.15rem 0 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: none;
+  }
+
+  .xml-block summary {
+    cursor: pointer;
+    font-weight: 500;
+    color: var(--fg-muted);
+  }
+
+  .xml-block.action > summary {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    min-width: 0;
+    margin: 0 -0.25rem;
+    padding: 0.12rem 0.25rem;
+    border-radius: 4px;
+    list-style: none;
+  }
+
+  .xml-block.action > summary:hover {
+    background: color-mix(in srgb, var(--fg) 8%, transparent);
+  }
+
+  .xml-block.action > summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .action-icon {
+    flex-shrink: 0;
+    display: inline-flex;
+    color: var(--fg-muted);
+  }
+
+  .action-path {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    direction: rtl;
+    text-align: left;
+    unicode-bidi: plaintext;
+  }
+
+  button.action-path {
+    padding: 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    font-weight: 500;
+    color: var(--accent);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    cursor: pointer;
+  }
+
+  .action-path.plain {
+    color: var(--fg-muted);
+    text-decoration: none;
+    cursor: default;
+  }
+
+  .xml-body {
+    white-space: pre-wrap;
+    margin-top: 0.35rem;
+    line-height: 1.4;
+    color: var(--fg-muted);
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    max-height: 200px;
+    max-width: 100%;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overflow-wrap: anywhere;
+  }
+</style>

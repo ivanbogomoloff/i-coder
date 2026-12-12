@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { dbQueryText, parseDisplaySegments, searchQueryLabel } from './display-segments';
+import {
+  dbQueryText,
+  parseDisplaySegments,
+  searchQueryLabel,
+  unwrapModelPayload,
+  visibleModelReply,
+} from './display-segments';
 
 const commandAction = (command: string) => ({
   kind: 'action',
@@ -181,6 +187,21 @@ describe('parseDisplaySegments: list_directory root', () => {
     const segs = parseDisplaySegments('<list_directory path="./src"/>');
     const action = segs.find((s) => s.kind === 'action');
     expect(action).toMatchObject({ name: 'list_directory', path: './src' });
+  });
+});
+
+describe('unwrapModelPayload', () => {
+  it('reads the model text out of an SDK validation dump and hides the thought', () => {
+    const raw =
+      'Type validation failed: Value: {"choices":[{"delta":{"content":"<thought>Mock review.</thought>\\nМок: Поясни строку 5"},"finish_reason":"stop"}]}.\n' +
+      'Error message: [{"code":"invalid_union","expected":"number"}]';
+    expect(unwrapModelPayload(raw)).toBe('<thought>Mock review.</thought>\nМок: Поясни строку 5');
+    expect(visibleModelReply(raw)).toBe('Мок: Поясни строку 5');
+  });
+
+  it('leaves an ordinary reply untouched', () => {
+    expect(unwrapModelPayload('Обычный ответ')).toBeNull();
+    expect(visibleModelReply('<thought>скрыто</thought>\nГотово\n<done />')).toBe('Готово');
   });
 });
 

@@ -234,7 +234,8 @@
     font-size: var(--chat-font-size, 0.875rem);
     max-width: 100%;
     min-width: 0;
-    overflow-x: auto;
+    overflow-x: hidden;
+    overflow-wrap: anywhere;
   }
 
   .answer-options {
@@ -273,6 +274,7 @@
 
   .assistant-body {
     line-height: 1.625;
+    white-space: normal;
   }
 
   .assistant-body :global(:not(pre) > code) {
@@ -282,6 +284,9 @@
   .assistant-body :global(pre) {
     background: var(--chat-pre-bg);
     max-width: 100%;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    overflow-x: hidden;
   }
 
   .assistant-body :global(details.chat-code) {
@@ -365,7 +370,10 @@
     border-radius: 0;
     max-height: 320px;
     max-width: 100%;
-    overflow: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    overflow-x: hidden;
+    overflow-y: auto;
   }
 
   .assistant-body :global(.chat-code-cm) {
@@ -400,6 +408,8 @@
     line-height: 1.4;
     cursor: pointer;
     user-select: none;
+    overflow: hidden;
+    text-overflow: ellipsis;
     white-space: nowrap;
   }
 
@@ -423,6 +433,8 @@
     line-height: 1.4;
     cursor: pointer;
     user-select: none;
+    overflow: hidden;
+    text-overflow: ellipsis;
     white-space: nowrap;
   }
 
@@ -432,13 +444,15 @@
 
   .terminal-snippet {
     max-height: 240px;
-    overflow: auto;
+    overflow-x: hidden;
+    overflow-y: auto;
     margin: 6px 0 0;
     padding: 8px 10px;
     border-radius: 6px;
     background: rgba(0, 0, 0, 0.25);
     font-family: monospace;
     font-size: 12px;
-    white-space: pre;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
   }
 </style>

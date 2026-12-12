@@ -9,12 +9,15 @@
     value,
     options,
     pulse = false,
+    menuStrategy,
     onSelect,
   }: {
     ariaLabel: string;
     value: T;
     options: Option[];
     pulse?: boolean;
+    /** Fixed menus escape overflow clipping inside the diff. */
+    menuStrategy?: 'absolute' | 'fixed';
     onSelect: (id: T) => void;
   } = $props();
 
@@ -25,7 +28,12 @@
   } = createSelect<T>({
     forceVisible: true,
     preventScroll: false,
-    positioning: { placement: 'top-start', gutter: 6, sameWidth: false },
+    positioning: {
+      placement: 'top-start',
+      gutter: 6,
+      sameWidth: false,
+      ...(menuStrategy ? { strategy: menuStrategy } : {}),
+    },
     onSelectedChange: ({ next }) => {
       const id = (next?.value ?? value) as T;
       const opt = options.find((o) => o.id === id) ?? options[0];

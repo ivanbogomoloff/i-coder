@@ -27,6 +27,7 @@ import {
   type ViewUpdate,
 } from '@codemirror/view';
 import { langFor } from '../editor/languages';
+import { reviewExtension } from './review-gutter';
 import { findWidget } from '../editor/find-widget';
 import { physicalModHandlers } from '../editor/physical-mod';
 import { normalizeEditorTheme, themeExtension, type EditorThemeId } from '../editor/themes';
@@ -38,6 +39,8 @@ export type DiffViewInput = {
   after: string;
   mode: DiffViewMode;
   theme: EditorThemeId;
+  /** Line comments. Only the compare tab turns this on. */
+  review?: boolean;
 };
 
 const COLLAPSE = { margin: 3, minSize: 4 };
@@ -221,7 +224,7 @@ function enableNativeTextSelection(contentDOM: HTMLElement): () => void {
     if (event.button !== 0) return;
     const target = event.target;
     if (!(target instanceof Element)) return;
-    if (target.closest('.cm-collapsedLines, .cm-gutter, button, .cm-find')) return;
+    if (target.closest('.cm-collapsedLines, .cm-gutter, button, .cm-find, .cm-review-host, .cm-review-add')) return;
     event.stopImmediatePropagation();
   };
   const onCopy = (event: Event) => {
@@ -382,6 +385,7 @@ function openCompareTabFind(event: KeyboardEvent): boolean {
   if (target instanceof Element) {
     if (target.closest('.xterm')) return false;
     const field = target.closest('input, textarea, select, [contenteditable="true"]');
+    if (field?.closest('.cm-review-host')) return false;
     if (field && !field.closest('.compare')) return false;
   }
   const pane =
@@ -483,7 +487,8 @@ export function waitForCompareDiffView(path: string, timeoutMs = 2500): Promise<
  * `side-by-side`: два редактора, выровненные по строкам.
  */
 export function mountDiffView(parent: HTMLElement, input: DiffViewInput): () => void {
-  const { path, before, after, mode, theme } = input;
+  const { path, before, after, mode, theme, review = false } = input;
+  const reviewExt = (role: 'a' | 'b' | 'inline') => (review ? reviewExtension(path, role) : []);
 
   if (mode === 'inline') {
     const view = new EditorView({
@@ -491,6 +496,7 @@ export function mountDiffView(parent: HTMLElement, input: DiffViewInput): () => 
       doc: after,
       extensions: [
         ...readOnlyBase(path, theme),
+        ...reviewExt('inline'),
         unifiedMergeView({
           original: before,
           highlightChanges: true,
@@ -516,8 +522,8 @@ export function mountDiffView(parent: HTMLElement, input: DiffViewInput): () => 
     highlightChanges: true,
     gutter: true,
     collapseUnchanged: COLLAPSE,
-    a: { doc: before, extensions: readOnlyBase(path, theme) },
-    b: { doc: after, extensions: readOnlyBase(path, theme) },
+    a: { doc: before, extensions: [...readOnlyBase(path, theme), ...reviewExt('a')] },
+    b: { doc: after, extensions: [...readOnlyBase(path, theme), ...reviewExt('b')] },
   });
   const stopA = enableNativeTextSelection(view.a.contentDOM);
   const stopB = enableNativeTextSelection(view.b.contentDOM);

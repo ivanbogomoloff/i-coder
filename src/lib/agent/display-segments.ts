@@ -423,6 +423,63 @@ export function formatActionXml(seg: Extract<DisplaySegment, { kind: 'action' }>
   return `<${seg.name}${attrs}>\n${seg.body}\n</${seg.name}>`;
 }
 
+/** First JSON value in `text`, respecting strings. Empty when the text does not start with `{`. */
+function takeJsonValue(text: string): string {
+  if (!text.startsWith('{')) return '';
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const char = text[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (char === '\\') escaped = true;
+      else if (char === '"') inString = false;
+      continue;
+    }
+    if (char === '"') inString = true;
+    else if (char === '{') depth += 1;
+    else if (char === '}') {
+      depth -= 1;
+      if (depth === 0) return text.slice(0, i + 1);
+    }
+  }
+  return '';
+}
+
+/**
+ * Model text buried in a provider body or an SDK validation error
+ * (`Type validation failed: Value: {...}`). The chat stores that dump as the
+ * error; the visible reply is `choices[0].delta.content`.
+ */
+export function unwrapModelPayload(raw: string): string | null {
+  const marker = raw.indexOf('Value: ');
+  const slice = (marker >= 0 ? raw.slice(marker + 'Value: '.length) : raw).trimStart();
+  if (!slice.startsWith('{')) return null;
+  if (marker < 0 && !slice.includes('"choices"')) return null;
+  const jsonText = takeJsonValue(slice);
+  if (!jsonText) return null;
+  try {
+    const parsed = JSON.parse(jsonText) as {
+      choices?: { delta?: { content?: unknown }; message?: { content?: unknown } }[];
+    };
+    const choice = parsed.choices?.[0];
+    const content = choice?.delta?.content ?? choice?.message?.content;
+    return typeof content === 'string' && content.trim() ? content : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Prose the right-hand chat would show: payload unwrapped, thoughts and done tags removed. */
+export function visibleModelReply(raw: string): string {
+  const source = unwrapModelPayload(raw) ?? raw;
+  const segments = segmentsForFinalReply(parseDisplaySegments(source));
+  return segments
+    .flatMap((segment) => (segment.kind === 'text' && segment.body.trim() ? [segment.body.trim()] : []))
+    .join('\n\n');
+}
+
 export function actionSummaryLabel(
   name: string,
   path: string | undefined,

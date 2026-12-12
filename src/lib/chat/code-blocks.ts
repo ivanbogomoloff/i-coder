@@ -145,7 +145,8 @@ function mountCodeMirror(
       overflow: 'hidden',
     },
     '.cm-scroller': {
-      overflow: 'auto',
+      overflowX: 'hidden',
+      overflowY: 'auto',
       maxHeight: '320px',
     },
     '.cm-content': {
@@ -164,6 +165,7 @@ function mountCodeMirror(
       extensions: [
         EditorState.readOnly.of(true),
         EditorView.editable.of(false),
+        EditorView.lineWrapping,
         EditorView.contentAttributes.of({ tabindex: '0' }),
         drawSelection(),
         themeExtension(themeId),

@@ -20,13 +20,24 @@
   let {
     placement = 'left-start',
     sessionId = '',
-  }: { placement?: 'left-start' | 'bottom-start' | 'top-start'; sessionId?: string } = $props();
+    value = undefined,
+    onChange,
+    strategy = 'absolute',
+  }: {
+    placement?: 'left-start' | 'bottom-start' | 'top-start';
+    sessionId?: string;
+    /** Local draft. With `onChange` and no session, edits never touch the shared chat request. */
+    value?: ModelRequestSettings | null;
+    onChange?: (next: ModelRequestSettings) => void;
+    strategy?: 'absolute' | 'fixed';
+  } = $props();
 
-  const request = $derived(
-    sessionId
-      ? ($chatSessions.find((session) => session.id === sessionId)?.request ?? $modelRequest)
-      : $modelRequest,
-  );
+  const detached = $derived(!!onChange && !sessionId);
+  const request = $derived.by(() => {
+    if (detached && value) return value;
+    if (sessionId) return $chatSessions.find((session) => session.id === sessionId)?.request ?? $modelRequest;
+    return $modelRequest;
+  });
   const current = $derived(currentModelRequest(request));
   const thinkingLocked = $derived($thinkingSupported === false);
 
@@ -35,20 +46,31 @@
     states: { open },
   } = createPopover({
     preventScroll: false,
+    portal: 'body',
     positioning: {
       placement: untrack(() => placement),
+      strategy: untrack(() => strategy),
       gutter: 8,
       flip: { fallbackPlacements: ['top-end', 'top-start'] },
     },
   });
 
-  const sliderValue = writable([currentModelRequest(sessionId ? readSessionRequest(sessionId) : get(modelRequest)).temperature]);
+  const sliderValue = writable([
+    currentModelRequest(
+      untrack(() => (detached && value ? value : sessionId ? readSessionRequest(sessionId) : get(modelRequest))),
+    ).temperature,
+  ]);
 
-  function liveRequest() {
+  function liveRequest(): ModelRequestSettings {
+    if (detached && value) return value;
     return sessionId ? readSessionRequest(sessionId) : get(modelRequest);
   }
 
   function commitRequest(next: ModelRequestSettings) {
+    if (detached && onChange) {
+      onChange(next);
+      return;
+    }
     if (sessionId) writeSessionRequest(sessionId, next);
     else modelRequest.set(next);
   }

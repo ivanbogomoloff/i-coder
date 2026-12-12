@@ -161,6 +161,15 @@ export const shell = {
     'shell.compare.sourceBranch': 'Source branch',
     'shell.compare.targetBranch': 'Branch to compare',
 
+    'shell.review.add': 'Add a comment',
+    'shell.review.createChat': 'Create chat',
+    'shell.review.copy': 'Copy',
+    'shell.review.placeholder': 'Comment on this line…',
+    'shell.review.orphans': 'Comments off the diff',
+    'shell.review.discard': 'Discard',
+    'shell.review.sideOld': 'old',
+    'shell.review.sideNew': 'new',
+
     'shell.nav.currentFile': 'Current file',
     'shell.nav.jumpHistory': 'Navigation history',
     'shell.nav.back': 'Back',
@@ -386,6 +395,15 @@ export const shell = {
     'shell.compare.index': 'Индекс',
     'shell.compare.sourceBranch': 'Исходная ветка',
     'shell.compare.targetBranch': 'Ветка для сравнения',
+
+    'shell.review.add': 'Добавить замечание',
+    'shell.review.createChat': 'Создать чат',
+    'shell.review.copy': 'Копировать',
+    'shell.review.placeholder': 'Замечание к этой строке…',
+    'shell.review.orphans': 'Замечания без строки',
+    'shell.review.discard': 'Убрать',
+    'shell.review.sideOld': 'было',
+    'shell.review.sideNew': 'стало',
 
     'shell.nav.currentFile': 'Текущий файл',
     'shell.nav.jumpHistory': 'История переходов',

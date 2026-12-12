@@ -6,6 +6,7 @@
   import { revealInCompareTree, setCompareOpen } from '../lib/git/compare';
   import { mountDiffView } from '../lib/git/diff-view';
   import { blobText } from '../lib/git/repo';
+  import { reportReviewLines, reviewState } from '../lib/git/review-threads';
   import { appendMention } from '../lib/stores/composer';
   import { ui } from '../lib/stores/app';
   import ContextMenu, { type MenuItem } from './ContextMenu.svelte';
@@ -21,6 +22,7 @@
     open,
     baseOid,
     headOid,
+    review = false,
   }: {
     path: string;
     /** Снимок коммита. Пусто — общее сравнение веток. */
@@ -34,6 +36,8 @@
     open: boolean;
     baseOid: string;
     headOid: string;
+    /** Замечания на строках. Только общая вкладка «Сравнение». */
+    review?: boolean;
   } = $props();
 
   let before = $state('');
@@ -135,11 +139,43 @@
   // а не при любом ui.update (клик по панели создаёт новый объект ui и пересоздавал diff).
   const mode = $derived($ui.diffViewMode);
   const theme = $derived($ui.editorTheme);
+  const reviewCount = $derived(
+    review ? $reviewState.cards.filter((card) => card.path === path).length : 0,
+  );
+
+  function lineCount(text: string): number {
+    return text.split('\n').length;
+  }
+
+  $effect(() => {
+    if (!review) return;
+    if (!open || binary) {
+      reportReviewLines(path, 'old', binary ? 0 : null);
+      reportReviewLines(path, 'new', binary ? 0 : null);
+      return () => {
+        reportReviewLines(path, 'old', null);
+        reportReviewLines(path, 'new', null);
+      };
+    }
+    if (loading) return;
+    if (loadError) {
+      reportReviewLines(path, 'old', 0);
+      reportReviewLines(path, 'new', 0);
+      return;
+    }
+    reportReviewLines(path, 'old', lineCount(before));
+    reportReviewLines(path, 'new', lineCount(after));
+    return () => {
+      reportReviewLines(path, 'old', null);
+      reportReviewLines(path, 'new', null);
+    };
+  });
 
   $effect(() => {
     const parent = host;
+    const allowReview = review;
     if (!parent || !open || loading || loadError) return;
-    return mountDiffView(parent, { path, before, after, mode, theme });
+    return mountDiffView(parent, { path, before, after, mode, theme, review: allowReview });
   });
 </script>
 
@@ -153,6 +189,9 @@
         <ChevronRight size={14} />
       {/if}
       <span class="path" title={path}>{path}</span>
+      {#if reviewCount}
+        <span class="review-count">{reviewCount}</span>
+      {/if}
     </button>
     <button class="icon" type="button" title={copied ? $t('modules.git.pathCopied') : $t('modules.git.copyPath')} aria-label={$t('modules.git.copyPath')} onclick={copyPath}>
       <Copy size={14} />
@@ -244,6 +283,18 @@
   .icon:hover {
     background: var(--bg-hover, rgba(127, 127, 127, 0.12));
     color: var(--fg);
+  }
+
+  .review-count {
+    flex-shrink: 0;
+    min-width: 1rem;
+    padding: 0 0.28rem;
+    border-radius: 999px;
+    background: var(--accent);
+    color: #fff;
+    font-size: 0.68rem;
+    line-height: 1.2rem;
+    text-align: center;
   }
 
   .path {

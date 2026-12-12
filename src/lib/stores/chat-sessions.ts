@@ -71,6 +71,20 @@ export type ChatSession = {
   /** Database tab: locked agent mode and the database system prompt. */
   dbClient?: DbClientSession;
   /**
+   * Git compare review thread. In memory only: not a right-panel tab and not saved.
+   * `line` is 1-based on `side` of the diff.
+   */
+  reviewThread?: {
+    path: string;
+    side: 'old' | 'new';
+    /** First line of the selection, 1-based on `side`. */
+    line: number;
+    /** Last line of the selection. Equal to `line` for a single line. */
+    endLine: number;
+    /** Line or selection text captured when the thread was opened. */
+    lineText: string;
+  };
+  /**
    * File-edit protocol frozen when the session was created.
    * Later changes to the model setting do not rewrite it.
    */
@@ -249,8 +263,9 @@ function blankSession(
 let generalDefaultMigrated = false;
 
 export function snapshotProjectChat(): ProjectChatDocument {
-  const sessions = get(chatSessions);
-  const activeId = get(activeChatSessionId) || sessions[0]?.id || '';
+  const sessions = get(chatSessions).filter((session) => !session.reviewThread);
+  const activeRaw = get(activeChatSessionId);
+  const activeId = sessions.some((session) => session.id === activeRaw) ? activeRaw : sessions[0]?.id || '';
   return {
     version: 2,
     activeId,
@@ -311,7 +326,7 @@ function isShowablePlan(plan: PersistedPlan | null): boolean {
 /** Open or drop only this session's plan tab. Other sessions' tabs stay. */
 function syncSessionPlanTab(sessionId: string, plan: PersistedPlan | null) {
   if (!sessionById(sessionId)) return;
-  if (isPlanSessionTabLocked(sessionId)) {
+  if (sessionById(sessionId)?.reviewThread || isPlanSessionTabLocked(sessionId)) {
     removePlanTab(sessionId);
     return;
   }
@@ -415,7 +430,11 @@ export function sessionRunOf(sessionId: string): SessionRun {
 
 function adopt(doc: ProjectChatDocument) {
   generalDefaultMigrated = isDesktop();
-  const sessions = doc.sessions.length ? doc.sessions : [blankSession(1)];
+  const keptReviews = get(chatSessions).filter((session) => session.reviewThread);
+  const fromDoc = doc.sessions.filter((session) => !session.reviewThread);
+  const incoming = fromDoc.length ? fromDoc : [blankSession(1)];
+  const incomingIds = new Set(incoming.map((session) => session.id));
+  const sessions = [...incoming, ...keptReviews.filter((session) => !incomingIds.has(session.id))];
   retainChatIds(sessions);
   const active = sessions.find((session) => session.id === doc.activeId) ?? sessions[0]!;
   chatSessions.set(sessions);
@@ -430,8 +449,17 @@ export function replaceProjectChat(doc: ProjectChatDocument) {
 }
 
 export function resetChatSessions() {
+  const reviewIds = new Set(
+    get(chatSessions).filter((session) => session.reviewThread).map((session) => session.id),
+  );
   adopt({ version: 2, activeId: '', sessions: [blankSession(1)] });
-  sessionRuns.set({});
+  sessionRuns.update((runs) => {
+    const next: Record<string, SessionRun> = {};
+    for (const id of reviewIds) {
+      if (runs[id]) next[id] = runs[id];
+    }
+    return next;
+  });
   openChatRequest.set(null);
 }
 
@@ -502,19 +530,24 @@ export function sessionDraft(sessionId: string): string {
 
 export function switchChatSession(sessionId: string) {
   const session = sessionById(sessionId);
-  if (!session || session.id === get(activeChatSessionId)) return;
+  if (!session || session.reviewThread || session.id === get(activeChatSessionId)) return;
   activeChatSessionId.set(session.id);
   mirrorActive(session);
   onActiveChange?.(session.id);
   touch();
 }
 
+function panelSessions(sessions: ChatSession[]): ChatSession[] {
+  return sessions.filter((session) => !session.reviewThread);
+}
+
 export function closeChatSession(sessionId: string) {
-  const sessions = get(chatSessions);
-  if (sessions.length < 2) return;
+  const visible = panelSessions(get(chatSessions));
+  if (visible.length < 2) return;
+  if (!visible.some((session) => session.id === sessionId)) return;
   stopRun?.(sessionId);
-  const index = sessions.findIndex((session) => session.id === sessionId);
-  const next = sessions.filter((session) => session.id !== sessionId);
+  const index = visible.findIndex((session) => session.id === sessionId);
+  const next = visible.filter((session) => session.id !== sessionId);
   clearSessionRun(sessionId);
   const active =
     get(activeChatSessionId) === sessionId
@@ -525,16 +558,60 @@ export function closeChatSession(sessionId: string) {
 }
 
 export function closeOtherChatSessions(keepId: string) {
-  const sessions = get(chatSessions);
-  const keep = sessions.find((session) => session.id === keepId);
-  if (!keep || sessions.length < 2) return;
-  for (const session of sessions) {
+  const visible = panelSessions(get(chatSessions));
+  const keep = visible.find((session) => session.id === keepId);
+  if (!keep || visible.length < 2) return;
+  for (const session of visible) {
     if (session.id === keepId) continue;
     stopRun?.(session.id);
     clearSessionRun(session.id);
   }
   adopt({ version: 2, activeId: keepId, sessions: [keep] });
   touch();
+}
+
+export type ReviewThreadAnchor = NonNullable<ChatSession['reviewThread']>;
+
+/** In-memory review thread. Copies the visible chat's mode and model without switching to it. */
+export function createReviewSession(anchor: ReviewThreadAnchor, request?: ModelRequestSettings | null): string {
+  const sessions = get(chatSessions);
+  const n = sessions.reduce((max, session) => Math.max(max, session.n), 0) + 1;
+  const active = sessionById(get(activeChatSessionId));
+  const modelId = active?.modelId ?? get(activeModelId);
+  const session = blankSession(
+    n,
+    [],
+    null,
+    modelId,
+    active?.mode ?? get(chatMode),
+    request ?? active?.request ?? get(modelRequest),
+    active?.fileProtocol ?? fileProtocolFromModel(modelId),
+  );
+  const endLine = anchor.endLine > anchor.line ? anchor.endLine : anchor.line;
+  session.reviewThread = {
+    path: anchor.path,
+    side: anchor.side,
+    line: anchor.line,
+    endLine,
+    lineText: anchor.lineText,
+  };
+  chatSessions.set([...sessions, session]);
+  touch();
+  return session.id;
+}
+
+export function readSessionReview(sessionId: string): ReviewThreadAnchor | null {
+  const anchor = sessionById(sessionId)?.reviewThread;
+  return anchor ? { ...anchor } : null;
+}
+
+/** Drop one review session. Ordinary chat tabs are left in place and are not rewritten. */
+export function removeReviewSession(sessionId: string): void {
+  const session = sessionById(sessionId);
+  if (!session?.reviewThread) return;
+  stopRun?.(sessionId);
+  chatSessions.update((sessions) => sessions.filter((item) => item.id !== sessionId));
+  clearSessionRun(sessionId);
 }
 
 export function writeSessionTitle(sessionId: string, title: string) {

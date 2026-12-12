@@ -17,6 +17,7 @@ import {
 import { defaultCompareTarget } from './line-diff';
 import { resetIsoGitCache } from './iso';
 import { branches, compareBranches, compareCommit, compareFileCounts, compareWorktree } from './repo';
+import { clearReviewThreads } from './review-threads';
 
 export type { CompareStat } from './compare-model';
 
@@ -69,6 +70,7 @@ export function clearCompare() {
   compareOpen.set({});
   compareReveal.set(null);
   compareTreeReveal.set(null);
+  clearReviewThreads();
 }
 
 export function setCompareBranches(source: string, target: string) {

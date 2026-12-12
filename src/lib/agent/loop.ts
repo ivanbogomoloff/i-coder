@@ -25,6 +25,7 @@ import {
   readSessionModel,
   readSessionPlan,
   readSessionRequest,
+  readSessionReview,
   recordSessionTokenUsage,
   removeSessionMessage,
   replaceSessionMessage,
@@ -41,6 +42,7 @@ import {
 } from '../stores/plan';
 import { createId, isIcoderFamily, modelReplyLanguage, type ChatMessage, type ChatMode, type LlmCallUsage, type LlmModel, type UserMessagePart } from '../types';
 import { agentStepLimitFor, MAX_SELF_CORRECTIONS, nudgeLimitFor } from './run-limits';
+import { buildReviewAnchorBlock, REVIEW_THREAD_SYSTEM_NOTE, reviewUserMessage } from '../git/review-context';
 import { agentRunNeedsWriteLock, defaultChatMode } from '../chat-mode';
 import { cancelTerminalApprovalsForSession } from '../terminal/approvals';
 import { humanizeChatError, LlmHttpError } from '../llm/client';
@@ -1453,6 +1455,7 @@ export async function runAgent(
   parts?: UserMessagePart[],
   sessionId = activeSessionId(),
 ) {
+  if (readSessionReview(sessionId)) hooks = { ...hooks, openFile: () => {} };
   const model = modelForRun(sessionId);
   if (!model) {
     hooks.onError(tr('lib.agent.pickModel'));
@@ -1490,6 +1493,9 @@ export async function runAgent(
   try {
     const outgoingText = await messageWithPinnedSkills(sessionId, userText);
     if (controller.signal.aborted) return;
+    const reviewAnchor = readSessionReview(sessionId);
+    const reviewBlock = reviewAnchor ? await buildReviewAnchorBlock(reviewAnchor) : '';
+    if (controller.signal.aborted) return;
     const sessionHooksForRun = sessionHooks(sessionId, hooks, controller.signal);
     const resolved = await resolveMentionImages(fs, parts);
     let messageParts = resolved.parts;
@@ -1507,7 +1513,8 @@ export async function runAgent(
 
     const isPlanDraft = mode === 'plan';
     const runId = createId();
-    let fullUserContent = isPlanDraft ? `${PHASE1_PLAN_SYSTEM_NOTE}\n\n${outgoingText}` : outgoingText;
+    const modelBody = reviewBlock ? reviewUserMessage(outgoingText, reviewBlock).content : outgoingText;
+    let fullUserContent = isPlanDraft ? `${PHASE1_PLAN_SYSTEM_NOTE}\n\n${modelBody}` : modelBody;
     let imageDelivery: ChatMessage['imageDelivery'];
     let imageCaption: string | undefined;
 
@@ -1518,7 +1525,7 @@ export async function runAgent(
       id: userMsgId,
       role: 'user',
       content: fullUserContent,
-      ...(isPlanDraft ? { displayContent: outgoingText } : {}),
+      ...(isPlanDraft || reviewBlock ? { displayContent: outgoingText } : {}),
       ...(messageParts.length ? { parts: messageParts } : {}),
       createdAt: userCreatedAt,
     });
@@ -1629,12 +1636,16 @@ export async function runAgent(
     }
     if (controller.signal.aborted) return;
 
+    if (reviewBlock && !fullUserContent.includes('<review_anchor')) {
+      fullUserContent = `${reviewBlock}\n\n${fullUserContent}`;
+    }
+
     // Replace the placeholder shown at send time with the final message (same id and position).
     const userMsg: ChatMessage = {
       id: userMsgId,
       role: 'user',
       content: fullUserContent,
-      ...(isPlanDraft || imageCaption || indexPaths ? { displayContent: outgoingText } : {}),
+      ...(isPlanDraft || imageCaption || indexPaths || reviewBlock ? { displayContent: outgoingText } : {}),
       ...(indexPaths ? { indexPaths } : {}),
       ...(messageParts.length ? { parts: messageParts } : {}),
       ...(imageDelivery ? { imageDelivery } : {}),
@@ -1907,6 +1918,7 @@ async function runAgentLoop(opts: {
         mcpTools: mcpToolsOn,
         terminalAvailable,
       }) +
+      (readSessionReview(sessionId) ? `\n\n${REVIEW_THREAD_SYSTEM_NOTE}` : '') +
       (opts.markPlanComplete
         ? `\n\n${planExecutionOverlay(ru, fileProtocol, orchestrated, orchestrated && activeMode !== 'general')}`
         : '') +

@@ -18,7 +18,17 @@
     waitForCompareDiffView,
   } from '../lib/git/diff-view';
   import { blobText } from '../lib/git/repo';
+  import {
+    openReviewDraft,
+    placedReviewCards,
+    reviewContextMenu,
+    reviewLayoutVersion,
+    reviewLineCounts,
+    reviewState,
+  } from '../lib/git/review-threads';
   import CompareFile from './CompareFile.svelte';
+  import CompareReviewCard from './CompareReviewCard.svelte';
+  import ContextMenu, { type MenuItem } from './ContextMenu.svelte';
   import LoadStatus from './LoadStatus.svelte';
   import { t } from '../lib/i18n';
 
@@ -39,6 +49,51 @@
   const openMap = $derived(oid ? (session?.open ?? {}) : $compareOpen);
   const revealReq = $derived(oid ? (session?.reveal ?? null) : $compareReveal);
   const hitLabel = $derived(hits.length ? `${cursor + 1}/${hits.length}` : query ? '0/0' : '');
+  const reviewMenu = $derived(oid ? null : $reviewContextMenu);
+  const reviewMenuItems = $derived.by((): MenuItem[] => {
+    const target = reviewMenu;
+    if (!target) return [];
+    return [
+      {
+        id: 'create-chat',
+        label: $t('shell.review.createChat'),
+        onclick: () => {
+          target.reveal();
+          openReviewDraft({
+            path: target.path,
+            side: target.side,
+            line: target.line,
+            endLine: target.endLine,
+            lineText: target.lineText,
+          });
+        },
+      },
+      {
+        id: 'copy',
+        label: $t('shell.review.copy'),
+        onclick: () => {
+          void navigator.clipboard.writeText(target.copyText).catch(() => {});
+        },
+      },
+    ];
+  });
+  const orphans = $derived.by(() => {
+    if (oid || !snapshot || snapshot.loading) return [];
+    const files = new Set(snapshot.files.map((file) => file.path));
+    return placedReviewCards(files, $reviewLineCounts, $reviewState).orphan;
+  });
+
+  $effect(() => {
+    if (oid) return;
+    const snap = snapshot;
+    const version = $reviewLayoutVersion;
+    void version;
+    if (!snap || snap.loading) return;
+    const files = new Set(snap.files.map((file) => file.path));
+    for (const card of get(reviewState).cards) {
+      if (files.has(card.path)) setCompareOpen(card.path, true);
+    }
+  });
 
   function markOpen(path: string, open: boolean) {
     if (oid) setCommitDiffOpen(oid, path, open);
@@ -197,6 +252,14 @@
       <button type="button" aria-label={$t('modules.git.closeSearch')} onclick={closeFind}>×</button>
     </div>
   {/if}
+  {#if !oid && orphans.length}
+    <section class="review-orphans">
+      <h2>{$t('shell.review.orphans')}</h2>
+      {#each orphans as card (card.id)}
+        <CompareReviewCard itemId={card.id} />
+      {/each}
+    </section>
+  {/if}
   {#if !snapshot || snapshot.loading}
     <LoadStatus />
   {:else if snapshot.error}
@@ -217,9 +280,19 @@
           open={isCompareFileOpen(file.path, openMap, snapshot.collapseByDefault, stat)}
           baseOid={snapshot.baseOid}
           headOid={snapshot.headOid}
+          review={!oid}
         />
       </div>
     {/each}
+  {/if}
+  {#if reviewMenu}
+    <ContextMenu
+      open={true}
+      x={reviewMenu.x}
+      y={reviewMenu.y}
+      items={reviewMenuItems}
+      onClose={() => reviewContextMenu.set(null)}
+    />
   {/if}
 </div>
 
@@ -325,5 +398,18 @@
     margin: 0;
     padding: 1rem 1.1rem;
     color: var(--fg-muted);
+  }
+
+  .review-orphans {
+    padding: 0.6rem 0.7rem 0.2rem;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg);
+  }
+
+  .review-orphans h2 {
+    margin: 0 0 0.35rem;
+    color: var(--fg-muted);
+    font-size: 0.75rem;
+    font-weight: 600;
   }
 </style>
