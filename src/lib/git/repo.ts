@@ -24,6 +24,7 @@ import {
   type GitWorktreeScope,
 } from './backend';
 import { lineChangeCounts } from './line-diff';
+import { startBranchWatch, stopBranchWatch } from './branch-watch';
 
 export type { GitBranches, GitCompareResult, GitFileStat, GitLineLog, GitLogEntry } from './backend';
 
@@ -58,7 +59,14 @@ export function refreshCurrentBranch(): void {
     });
 }
 
+/** Записать имя ветки и отменить уже летящий `refreshCurrentBranch`. */
+export function setCurrentBranch(name: string | null): void {
+  branchToken += 1;
+  currentBranchStore.set(name);
+}
+
 export function resetGitState() {
+  stopBranchWatch();
   branchToken += 1;
   hasGitStore.set(false);
   stagedPathsStore.set(new Set());
@@ -118,15 +126,18 @@ export async function detectRepo(): Promise<boolean> {
     const ok = await project.exists('.git');
     hasGitStore.set(ok);
     if (!ok) {
+      stopBranchWatch();
       branchToken += 1;
       stagedPathsStore.set(new Set());
       currentBranchStore.set(null);
       resetIsoGitCache();
     } else {
       refreshCurrentBranch();
+      startBranchWatch();
     }
     return ok;
   } catch {
+    stopBranchWatch();
     hasGitStore.set(false);
     currentBranchStore.set(null);
     return false;

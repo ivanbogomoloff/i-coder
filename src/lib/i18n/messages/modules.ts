@@ -155,7 +155,8 @@ export const modules = {
     'modules.db.page': 'Page {page}',
     'modules.db.database': 'Database',
     'modules.db.execute': 'Execute',
-    'modules.db.pickTable': 'Select a table in the schema on the right.',
+    'modules.db.pickTable': 'Select a table in the databases panel on the left.',
+    'modules.db.pickServer': 'Open a database server to browse its schema.',
     'modules.db.noPrimaryKey':
       'No primary key: existing rows are read-only. Inserts are still available.',
     'modules.db.restoreRow': 'Restore row',
@@ -166,7 +167,6 @@ export const modules = {
     'modules.db.sqlResult': 'The SQL result will appear here.',
     'modules.db.schema': 'Schema',
     'modules.db.hideFilter': 'Hide filter',
-    'modules.db.collapseSchema': 'Collapse schema',
     'modules.db.refreshSchema': 'Refresh schema',
     'modules.db.schemaFilter': 'Schema filter',
     'modules.db.clearFilter': 'Clear filter',
@@ -174,7 +174,6 @@ export const modules = {
     'modules.db.first50': 'Showing the first 50 databases.',
     'modules.db.tables': 'Tables',
     'modules.db.views': 'Views',
-    'modules.db.expandSchema': 'Expand schema',
     'modules.db.renameTitle': 'Rename',
     'modules.db.newName': 'New name',
 
@@ -441,7 +440,8 @@ export const modules = {
     'modules.db.page': 'Стр. {page}',
     'modules.db.database': 'База',
     'modules.db.execute': 'Выполнить',
-    'modules.db.pickTable': 'Выберите таблицу в схеме справа.',
+    'modules.db.pickTable': 'Выберите таблицу в панели баз данных слева.',
+    'modules.db.pickServer': 'Откройте сервер баз данных, чтобы увидеть схему.',
     'modules.db.noPrimaryKey':
       'Нет первичного ключа: существующие строки только для чтения. Вставка по-прежнему доступна.',
     'modules.db.restoreRow': 'Вернуть строку',
@@ -452,7 +452,6 @@ export const modules = {
     'modules.db.sqlResult': 'Результат SQL появится здесь.',
     'modules.db.schema': 'Схема',
     'modules.db.hideFilter': 'Скрыть фильтр',
-    'modules.db.collapseSchema': 'Свернуть схему',
     'modules.db.refreshSchema': 'Обновить схему',
     'modules.db.schemaFilter': 'Фильтр схемы',
     'modules.db.clearFilter': 'Очистить фильтр',
@@ -460,7 +459,6 @@ export const modules = {
     'modules.db.first50': 'Показаны первые 50 баз.',
     'modules.db.tables': 'Таблицы',
     'modules.db.views': 'Представления',
-    'modules.db.expandSchema': 'Развернуть схему',
     'modules.db.renameTitle': 'Переименовать',
     'modules.db.newName': 'Новое имя',
 

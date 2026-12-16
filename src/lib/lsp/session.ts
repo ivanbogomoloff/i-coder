@@ -28,6 +28,7 @@ import {
   resetLaravelCompanion,
   syncLaravelLsp,
 } from './laravel';
+import { unnecessaryDiagnostics } from './diagnostic-tags';
 import { lspErrorText } from './error-text';
 import { intelephensePhpVersionParams } from './intelephense';
 import {
@@ -372,7 +373,7 @@ function createClient(
           },
         }
       : {}),
-    extensions: diagnostics === 'laravel' ? [laravelDiagnosticsExtension()] : [serverDiagnostics()],
+    extensions: diagnostics === 'laravel' ? [laravelDiagnosticsExtension()] : [unnecessaryDiagnostics(), serverDiagnostics()],
     workspace: (client) => new LspWorkspace(client, role),
   });
 }

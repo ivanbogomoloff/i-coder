@@ -8,6 +8,7 @@ import { getWorkspace } from '../fs/store';
 import { configKeyFromDiagnostic, frameworkHitAt, laravelAuthMethodKnown, resolveLaravelConfig } from '../php/navigate';
 import { frameworkPrefs } from '../php/prefs';
 import { completionDetail } from './completion';
+import { diagnosticMarkClass } from './diagnostic-tags';
 import {
   asDiagnostics,
   definitionPointsElsewhere,
@@ -499,7 +500,14 @@ function applyDiagnostics(uri: string, items: readonly LspDiagnostic[]): boolean
         const from = plugin.unsyncedChanges.mapPos(plugin.fromPosition(item.range.start, plugin.syncedDoc));
         const to = plugin.unsyncedChanges.mapPos(plugin.fromPosition(item.range.end, plugin.syncedDoc));
         if (from > to) continue;
-        mapped.push({ from, to, severity: toSeverity(item.severity), message: item.message });
+        const markClass = diagnosticMarkClass(item.tags);
+        mapped.push({
+          from,
+          to,
+          severity: toSeverity(item.severity),
+          message: item.message,
+          ...(markClass ? { markClass } : {}),
+        });
       } catch {
         // The range no longer sits in the document the editor has.
       }

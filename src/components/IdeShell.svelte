@@ -52,6 +52,7 @@
     openLocalFolder,
     type RecentProject,
   } from '../lib/fs/store';
+  import { MAX_RECENT_PROJECTS } from '../lib/fs/idb';
   import { isDesktop } from '../lib/platform/detect';
   import { lspActiveLangs } from '../lib/lsp/prefs';
   import { LSP_LANGUAGES } from '../lib/lsp/registry';
@@ -128,8 +129,10 @@
   import { closeAllTerminals, initTerminalEvents, terminalTabs } from '../lib/terminal/sessions';
   import { dbConnections } from '../lib/db/connections';
   import { ddlDocs } from '../lib/db/ddl-doc';
-  import { dbTabConnectionId, dbTabId, ddlTabRef, isDbTab, isDdlTab } from '../lib/db/tab';
+  import { dbSidebarOpen } from '../lib/db/schema-panel';
+  import { dbTabConnectionId, ddlTabRef, isDbTab, isDdlTab } from '../lib/db/tab';
   import ContextMenu, { type MenuItem } from './ContextMenu.svelte';
+  import DatabaseSidebar from './DatabaseSidebar.svelte';
   import { fsStore } from '../lib/fs/store';
   import Dialog from './Dialog.svelte';
   import LoginPanel from './LoginPanel.svelte';
@@ -285,6 +288,7 @@
     focus: () => void | Promise<void>;
     reset: () => void;
   } | null>(null);
+  const sidebarDbOpen = $derived($dbSidebarOpen);
   let ideEl = $state<HTMLDivElement | null>(null);
   let terminalSlotMounted = $state(false);
   let centerEl = $state<HTMLDivElement | null>(null);
@@ -316,6 +320,12 @@
   let downloading = $state(false);
 
   const focusedTab = $derived(getFocusedTab($ui));
+  const activeDbConnectionId = $derived.by(() => {
+    const tab = focusedTab;
+    if (isDbTab(tab)) return dbTabConnectionId(tab);
+    if (isDdlTab(tab)) return ddlTabRef(tab)?.connectionId ?? null;
+    return null;
+  });
   const focusedCommitOid = $derived(commitDiffOid(focusedTab));
   const focusedCommit = $derived(focusedCommitOid ? ($commitDiffs[focusedCommitOid] ?? null) : null);
   /** Дерево сравнения на «Сравнении» и на вкладке коммита; иначе обычный FileTree. */
@@ -357,6 +367,7 @@
 
   function toggleTreeNameFilter() {
     if (sidebarSearchOpen) sidebarSearchOpen = false;
+    if (sidebarDbOpen) dbSidebarOpen.set(false);
     if ($conflictMode) mergeTree?.toggleNameFilter();
     else if (compareTreeVisible) compareTree?.toggleNameFilter();
     else fileTree?.toggleNameFilter();
@@ -368,20 +379,32 @@
       return;
     }
     if (!$ui.leftVisible) ui.update((state) => ({ ...state, leftVisible: true }));
+    dbSidebarOpen.set(false);
     sidebarSearchOpen = true;
     void sidebarSearch?.focus();
   }
+
+  function toggleDbSidebar() {
+    if (sidebarDbOpen) {
+      dbSidebarOpen.set(false);
+      return;
+    }
+    if (!$ui.leftVisible) ui.update((state) => ({ ...state, leftVisible: true }));
+    sidebarSearchOpen = false;
+    dbSidebarOpen.set(true);
+  }
   const canSaveFile = $derived(getActiveFilePath($ui) != null);
   const isSplit = $derived(!!$ui.split);
+  const recentMenuLimit = isDesktop() ? MAX_RECENT_PROJECTS : 3;
   const recentCloudProjects = $derived(
     recent
       .filter((p): p is Extract<RecentProject, { kind: 'cloud' }> => p.kind === 'cloud')
-      .slice(0, 3),
+      .slice(0, recentMenuLimit),
   );
   const recentLocalProjects = $derived(
     recent
       .filter((p): p is Extract<RecentProject, { kind: 'local' }> => p.kind === 'local')
-      .slice(0, 3),
+      .slice(0, recentMenuLimit),
   );
 
   function formatBalance(n: number): string {
@@ -1126,31 +1149,6 @@
     ui.update((u) => ({ ...u, terminalVisible: !u.terminalVisible }));
   }
 
-  let dbMenuOpen = $state(false);
-  let dbMenuX = $state(0);
-  let dbMenuY = $state(0);
-  let dbBtn = $state<HTMLButtonElement | null>(null);
-
-  const dbMenuItems = $derived(
-    $dbConnections.map((conn) => ({
-      id: conn.id,
-      label: conn.name,
-      onclick: () => showTab(dbTabId(conn.id)),
-    })),
-  );
-
-  function toggleDbMenu() {
-    if (dbMenuOpen) {
-      dbMenuOpen = false;
-      return;
-    }
-    const rect = dbBtn?.getBoundingClientRect();
-    if (!rect) return;
-    dbMenuX = rect.left;
-    dbMenuY = rect.top;
-    dbMenuOpen = true;
-  }
-
   let buttonMenuOpen = $state(false);
   let buttonMenuX = $state(0);
   let buttonMenuY = $state(0);
@@ -1675,13 +1673,12 @@
           {#if isDesktop() && $dbConnections.length}
             <button
               class="file-rail-btn"
-              class:active={dbMenuOpen || isDbTab($ui.activeTab) || isDbTab($ui.split?.active)}
+              class:active={sidebarDbOpen}
               type="button"
               title={$t('shell.nav.databases')}
               aria-label={$t('shell.nav.databases')}
-              aria-expanded={dbMenuOpen}
-              bind:this={dbBtn}
-              onclick={toggleDbMenu}
+              aria-pressed={sidebarDbOpen}
+              onclick={toggleDbSidebar}
             >
               <Database size={14} />
             </button>
@@ -1703,7 +1700,7 @@
           {/if}
           <div class="scroll tree-stack">
             {#if $conflictMode}
-              <div class="tree-layer stacked" class:off={sidebarSearchOpen}>
+              <div class="tree-layer stacked" class:off={sidebarSearchOpen || sidebarDbOpen}>
                 <MergeConflictFileTree
                   bind:this={mergeTree}
                   {onToast}
@@ -1712,7 +1709,7 @@
               </div>
             {:else}
               {#if compareTreeMounted}
-                <div class="tree-layer stacked" class:off={!compareTreeVisible || sidebarSearchOpen}>
+                <div class="tree-layer stacked" class:off={!compareTreeVisible || sidebarSearchOpen || sidebarDbOpen}>
                   <CompareFileTree
                     bind:this={compareTree}
                     oid={focusedCommitOid}
@@ -1721,7 +1718,7 @@
                   />
                 </div>
               {/if}
-              <div class="tree-layer stacked" class:off={compareTreeVisible || sidebarSearchOpen}>
+              <div class="tree-layer stacked" class:off={compareTreeVisible || sidebarSearchOpen || sidebarDbOpen}>
                 <FileTree
                   bind:this={fileTree}
                   nodes={$treeStore}
@@ -1736,6 +1733,11 @@
             <div class="tree-layer stacked search-layer" class:off={!sidebarSearchOpen}>
               <SidebarSearch bind:this={sidebarSearch} onOpen={openPath} />
             </div>
+            {#if isDesktop() && $dbConnections.length}
+              <div class="tree-layer stacked db-layer" class:off={!sidebarDbOpen || sidebarSearchOpen}>
+                <DatabaseSidebar activeConnectionId={activeDbConnectionId} />
+              </div>
+            {/if}
           </div>
         </div>
       </div>
@@ -1752,15 +1754,6 @@
       onpointerdown={(e) => startResize('left', e)}
     ></div>
   </aside>
-
-  <ContextMenu
-    open={dbMenuOpen}
-    x={dbMenuX}
-    y={dbMenuY}
-    items={dbMenuItems}
-    anchor={dbBtn}
-    onClose={() => (dbMenuOpen = false)}
-  />
 
   <ContextMenu
     open={buttonMenuOpen}
@@ -2757,7 +2750,8 @@
     pointer-events: none;
   }
 
-  .tree-layer.search-layer {
+  .tree-layer.search-layer,
+  .tree-layer.db-layer {
     overflow: hidden;
     padding: 0;
   }

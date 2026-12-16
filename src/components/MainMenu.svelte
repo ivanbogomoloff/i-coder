@@ -155,7 +155,7 @@
               <span>{$t('shell.menu.recentProjects')}</span>
               <ChevronRight size={14} />
             </button>
-            <div class="brand-submenu" class:open={recentOpen} role="menu">
+            <div class="brand-submenu brand-submenu-scroll" class:open={recentOpen} role="menu">
               {#if $productChrome && recentCloud.length}
                 <div class="brand-section-label"><Cloud size={12} /> {$t('shell.group.cloud')}</div>
                 {#each recentCloud as project (project.projectId)}

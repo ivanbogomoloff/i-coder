@@ -5,15 +5,19 @@
   import { bracketMatching } from '@codemirror/language';
   import { Compartment, EditorState, Prec } from '@codemirror/state';
   import { EditorView, drawSelection, keymap, lineNumbers, placeholder } from '@codemirror/view';
-  import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Database, Filter, Plus, RefreshCw, RotateCcw, Save, Table2, Trash2, X } from 'lucide-svelte';
-  import { onDestroy, tick, untrack } from 'svelte';
+  import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Plus, RefreshCw, RotateCcw, Save, Trash2, X } from 'lucide-svelte';
+  import { onDestroy, untrack } from 'svelte';
   import { registerDbPresenter, registerDbRunner } from '../lib/db/agent-run';
   import { dbApplyChanges, dbConfigOf, dbExec, dbIntrospect, dbTablePage } from '../lib/db/api';
   import { buildApply, cellFromValue, cellsEqual, hasChanges, type DraftCell, type DraftRow } from '../lib/db/changes';
   import { columnToCsv, rowsToCsv } from '../lib/db/csv';
   import { dbConnections, setDbTabDirty } from '../lib/db/connections';
   import { openDdlTab } from '../lib/db/ddl-doc';
-  import { filterSchemaDatabases } from '../lib/db/schema-filter';
+  import {
+    publishDbSchemaPanel,
+    unpublishDbSchemaPanel,
+    type DbSchemaTable,
+  } from '../lib/db/schema-panel';
   import { alterStub, completionSchema, createStatementFromShow, createTableSql, describeTableDdl, dropSql, renameSql, selectSql, showCreateTableSql } from '../lib/db/sql';
   import { requestOpenChat } from '../lib/stores/chat-sessions';
   import type { ColumnInfo, DatabaseNode, DbEngine, ExecResult, IntrospectResult } from '../lib/db/types';
@@ -25,7 +29,7 @@
   import { t } from '../lib/i18n';
 
   type RelationKind = 'table' | 'view';
-  type OpenTable = { database: string; schema: string; table: string; relation?: RelationKind };
+  type OpenTable = DbSchemaTable;
   type CenterMode = 'table' | 'sql';
   type MenuTarget =
     | { kind: 'table'; target: OpenTable }
@@ -52,10 +56,8 @@
   let tree = $state<IntrospectResult | null>(null);
   let treeError = $state('');
   let treeBusy = $state(false);
-  let schemaOpen = $state(false);
   let schemaFilterOpen = $state(false);
   let schemaFilter = $state('');
-  let schemaFilterEl = $state<HTMLInputElement | null>(null);
   let expanded = $state<Record<string, boolean>>({});
 
   let openTables = $state<OpenTable[]>([]);
@@ -122,8 +124,6 @@
     return names;
   });
   const sqlEngine = $derived(engineOf(conn?.engine));
-  const schemaQuery = $derived(schemaFilter.trim());
-  const visibleDatabases = $derived(filterSchemaDatabases(tree?.databases ?? [], schemaQuery));
   const sqlSchemaDatabase = $derived(sqlDatabase || conn?.database || '');
 
   function sqlSupport(engine: DbEngine, schema: SQLNamespace) {
@@ -213,20 +213,8 @@
     selectedCell = null;
   }
 
-  function dbExpandedKey(name: string): string {
-    return `db\0${name}`;
-  }
-
-  function schemaExpandedKey(database: string, schema: string): string {
-    return `schema\0${database}\0${schema}`;
-  }
-
-  function groupExpandedKey(database: string, schema: string, group: 'tables' | 'views'): string {
-    return `group\0${database}\0${schema}\0${group}`;
-  }
-
   function toggleExpanded(key: string) {
-    expanded[key] = !expanded[key];
+    expanded = { ...expanded, [key]: !expanded[key] };
   }
 
   function relationOf(target: OpenTable): RelationKind {
@@ -293,7 +281,8 @@
     seenConnection = id;
     tree = null;
     treeError = '';
-    schemaOpen = false;
+    schemaFilterOpen = false;
+    schemaFilter = '';
     expanded = {};
     openTables = [];
     activeKey = null;
@@ -748,17 +737,6 @@
     editing = null;
   }
 
-  async function toggleSchemaFilter() {
-    if (schemaFilterOpen) {
-      schemaFilter = '';
-      schemaFilterOpen = false;
-      return;
-    }
-    schemaFilterOpen = true;
-    await tick();
-    schemaFilterEl?.focus();
-  }
-
   function cellText(cell: DraftCell | undefined): string {
     if (!cell || cell.null) return '';
     return cell.text;
@@ -1074,12 +1052,55 @@
   function schemaLabel(db: DatabaseNode, schema: string): string {
     return schema || db.name;
   }
+
+  $effect(() => {
+    const id = connectionId;
+    if (!id || !conn) {
+      if (id) unpublishDbSchemaPanel(id);
+      return;
+    }
+    publishDbSchemaPanel({
+      connectionId: id,
+      tree,
+      treeError,
+      treeBusy,
+      schemaFilterOpen,
+      schemaFilter,
+      expanded,
+      activeKey,
+      toggleSchemaFilter: () => {
+        if (schemaFilterOpen) {
+          schemaFilter = '';
+          schemaFilterOpen = false;
+          return;
+        }
+        schemaFilterOpen = true;
+      },
+      setSchemaFilter: (value) => {
+        schemaFilter = value;
+      },
+      refreshTree: () => {
+        void refreshTree();
+      },
+      toggleExpanded,
+      selectTable: (item) => {
+        void selectTable(item);
+      },
+      openTableMenu: (event, item) => openMenu(event, item),
+      openDatabaseMenu,
+      openSchemaMenu: (event, database, name) => placeMenu(event, { kind: 'schema', database, name }),
+      openSchemaBgMenu: (event) => placeMenu(event, { kind: 'schema-bg' }),
+      schemaLabel,
+    });
+  });
+
+  onDestroy(() => unpublishDbSchemaPanel(connectionId));
 </script>
 
 {#if !conn}
   <div class="missing">{$t('modules.db.connectionMissing')}</div>
 {:else}
-  <div class="db-app" class:schema-collapsed={!schemaOpen} onkeydown={onGridKeydown}>
+  <div class="db-app" onkeydown={onGridKeydown}>
     <aside class="side">
       <header>{$t('modules.db.open')}</header>
       <ul>
@@ -1334,194 +1355,6 @@
         <p class="hint">{$t('modules.db.sqlResult')}</p>
       {/if}
     </section>
-
-    <aside
-      class="side schema"
-      class:collapsed={!schemaOpen}
-      oncontextmenu={(e) => {
-        if (e.defaultPrevented) return;
-        placeMenu(e, { kind: 'schema-bg' });
-      }}
-    >
-      {#if schemaOpen}
-        <header>
-          <span class="schema-title">
-            <span>{$t('modules.db.schema')}</span>
-            <button
-              class="tool"
-              class:on={schemaFilterOpen}
-              type="button"
-              title={schemaFilterOpen ? $t('modules.db.hideFilter') : $t('modules.common.filter')}
-              aria-label={schemaFilterOpen ? $t('modules.db.hideFilter') : $t('modules.common.filter')}
-              aria-pressed={schemaFilterOpen}
-              onclick={() => void toggleSchemaFilter()}
-            >
-              <Filter size={14} />
-            </button>
-          </span>
-          <span class="head-tools">
-            <button class="tool" type="button" title={$t('modules.db.collapseSchema')} aria-label={$t('modules.db.collapseSchema')} onclick={() => (schemaOpen = false)}>
-              <ChevronLeft size={14} />
-            </button>
-            <button class="tool" type="button" title={$t('modules.db.refreshSchema')} aria-label={$t('modules.db.refreshSchema')} disabled={treeBusy} onclick={() => void refreshTree()}>
-              <RefreshCw size={14} />
-            </button>
-          </span>
-        </header>
-        {#if schemaFilterOpen}
-          <div class="schema-filter">
-            <Filter size={14} aria-hidden="true" />
-            <input
-              bind:this={schemaFilterEl}
-              type="search"
-              placeholder={$t('modules.common.filter')}
-              aria-label={$t('modules.db.schemaFilter')}
-              autocomplete="off"
-              spellcheck="false"
-              bind:value={schemaFilter}
-            />
-            {#if schemaFilter}
-              <button class="tool" type="button" title={$t('modules.common.clear')} aria-label={$t('modules.db.clearFilter')} onclick={() => (schemaFilter = '')}>
-                <X size={14} />
-              </button>
-            {/if}
-          </div>
-        {/if}
-        {#if treeError}<p class="err">{treeError}</p>{/if}
-        {#if treeBusy && !tree}<p class="hint">{$t('modules.db.walkingSchema')}</p>{/if}
-        {#if tree?.truncated}<p class="hint">{$t('modules.db.first50')}</p>{/if}
-        <div class="tree">
-          {#each visibleDatabases as db (db.name)}
-            {@const dbKey = dbExpandedKey(db.name)}
-            {@const dbOpen = !!schemaQuery || !!expanded[dbKey]}
-            <button
-              class="node db"
-              type="button"
-              aria-expanded={dbOpen}
-              onclick={() => toggleExpanded(dbKey)}
-              oncontextmenu={(e) => openDatabaseMenu(e, db.name)}
-            >
-              {#if dbOpen}
-                <ChevronDown size={14} />
-              {:else}
-                <ChevronRight size={14} />
-              {/if}
-              <Database size={14} />
-              <span>{db.name}</span>
-            </button>
-            {#if db.error}<p class="err nest">{db.error}</p>{/if}
-            {#if dbOpen}
-              {#each db.schemas as schema, schemaIndex (`${db.name}:${schema.name}:${schemaIndex}`)}
-                {@const schemaKey = schemaExpandedKey(db.name, schema.name)}
-                {@const schemaOpenNode = !!schemaQuery || !!expanded[schemaKey]}
-                {#if schema.name}
-                  <button
-                    class="node schema-name"
-                    type="button"
-                    aria-expanded={schemaOpenNode}
-                    onclick={() => toggleExpanded(schemaKey)}
-                    oncontextmenu={(e) => placeMenu(e, { kind: 'schema', database: db.name, name: schema.name })}
-                  >
-                    {#if schemaOpenNode}
-                      <ChevronDown size={14} />
-                    {:else}
-                      <ChevronRight size={14} />
-                    {/if}
-                    <span>{schemaLabel(db, schema.name)}</span>
-                  </button>
-                {/if}
-                {#if !schema.name || schemaOpenNode}
-                  {#if schema.name}
-                    {#if schema.tables.length}
-                      {@const tablesKey = groupExpandedKey(db.name, schema.name, 'tables')}
-                      {@const tablesOpen = !!schemaQuery || !!expanded[tablesKey]}
-                      <button
-                        class="node group-name"
-                        type="button"
-                        aria-expanded={tablesOpen}
-                        onclick={() => toggleExpanded(tablesKey)}
-                      >
-                        {#if tablesOpen}
-                          <ChevronDown size={14} />
-                        {:else}
-                          <ChevronRight size={14} />
-                        {/if}
-                        <span>{$t('modules.db.tables')}</span>
-                      </button>
-                      {#if tablesOpen}
-                        {#each schema.tables as table (table)}
-                          {@const item = { database: db.name, schema: schema.name, table, relation: 'table' as const }}
-                          <button
-                            class="node table deeper"
-                            class:active={activeKey === tableKey(item)}
-                            type="button"
-                            onclick={() => void selectTable(item)}
-                            oncontextmenu={(e) => openMenu(e, item)}
-                          >
-                            <Table2 size={14} />
-                            <span>{table}</span>
-                          </button>
-                        {/each}
-                      {/if}
-                    {/if}
-                    {#if schema.views.length}
-                      {@const viewsKey = groupExpandedKey(db.name, schema.name, 'views')}
-                      {@const viewsOpen = !!schemaQuery || !!expanded[viewsKey]}
-                      <button
-                        class="node group-name"
-                        type="button"
-                        aria-expanded={viewsOpen}
-                        onclick={() => toggleExpanded(viewsKey)}
-                      >
-                        {#if viewsOpen}
-                          <ChevronDown size={14} />
-                        {:else}
-                          <ChevronRight size={14} />
-                        {/if}
-                        <span>{$t('modules.db.views')}</span>
-                      </button>
-                      {#if viewsOpen}
-                        {#each schema.views as view (view)}
-                          {@const item = { database: db.name, schema: schema.name, table: view, relation: 'view' as const }}
-                          <button
-                            class="node table deeper"
-                            class:active={activeKey === tableKey(item)}
-                            type="button"
-                            onclick={() => void selectTable(item)}
-                            oncontextmenu={(e) => openMenu(e, item)}
-                          >
-                            <Table2 size={14} />
-                            <span>{view}</span>
-                          </button>
-                        {/each}
-                      {/if}
-                    {/if}
-                  {:else}
-                    {#each schema.tables as table (table)}
-                      {@const item = { database: db.name, schema: schema.name, table, relation: 'table' as const }}
-                      <button
-                        class="node table"
-                        class:active={activeKey === tableKey(item)}
-                        type="button"
-                        onclick={() => void selectTable(item)}
-                        oncontextmenu={(e) => openMenu(e, item)}
-                      >
-                        <Table2 size={14} />
-                        <span>{table}</span>
-                      </button>
-                    {/each}
-                  {/if}
-                {/if}
-              {/each}
-            {/if}
-          {/each}
-        </div>
-      {:else}
-        <button class="rail" type="button" title={$t('modules.db.expandSchema')} aria-label={$t('modules.db.expandSchema')} onclick={() => (schemaOpen = true)}>
-          <ChevronRight size={16} />
-        </button>
-      {/if}
-    </aside>
   </div>
 {/if}
 
@@ -1560,12 +1393,8 @@
 
   .db-app {
     display: grid;
-    grid-template-columns: 11rem minmax(0, 1fr) 15rem;
+    grid-template-columns: 11rem minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr) minmax(7.5rem, 32%);
-  }
-
-  .db-app.schema-collapsed {
-    grid-template-columns: 11rem minmax(0, 1fr) 2rem;
   }
 
   .side {
@@ -1575,85 +1404,6 @@
     flex-direction: column;
     border-right: 1px solid var(--border);
     background: var(--bg);
-  }
-
-  .side.schema {
-    grid-column: 3;
-    border-right: none;
-    border-left: 1px solid var(--border);
-  }
-
-  .head-tools {
-    display: flex;
-    align-items: center;
-    gap: 0.1rem;
-  }
-
-  .schema-title {
-    display: flex;
-    align-items: center;
-    gap: 0.15rem;
-    min-width: 0;
-  }
-
-  .tool.on {
-    color: var(--fg);
-    background: var(--bg-elevated);
-  }
-
-  .schema-filter {
-    display: flex;
-    align-items: center;
-    gap: 0.35rem;
-    margin: 0.35rem 0.4rem 0;
-    padding: 0 0.35rem;
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    background: var(--bg);
-  }
-
-  .schema-filter:focus-within {
-    border-color: var(--accent-hover, var(--accent));
-  }
-
-  .schema-filter > :global(svg) {
-    flex-shrink: 0;
-    color: var(--fg-muted);
-  }
-
-  .schema-filter input {
-    flex: 1;
-    min-width: 0;
-    padding: 0.28rem 0;
-    border: none;
-    outline: none;
-    background: transparent;
-    color: var(--fg);
-    font: inherit;
-    font-size: 0.8rem;
-    text-transform: none;
-    letter-spacing: normal;
-  }
-
-  .schema-filter input::-webkit-search-cancel-button {
-    display: none;
-  }
-
-  .rail {
-    flex: 1;
-    border: none;
-    background: transparent;
-    color: var(--fg-muted);
-    cursor: pointer;
-    display: flex;
-    align-items: flex-start;
-    justify-content: center;
-    padding-top: 0.45rem;
-  }
-
-  .rail:hover {
-    color: var(--fg);
-    background: var(--bg-hover);
   }
 
   .text-tool {
@@ -1733,8 +1483,7 @@
     cursor: pointer;
   }
 
-  .side li > button:first-child.active,
-  .node.table.active {
+  .side li > button:first-child.active {
     background: var(--accent-muted);
   }
 
@@ -2019,51 +1768,6 @@
 
   .hint {
     margin: 0.45rem 0.55rem;
-  }
-
-  .tree {
-    overflow: auto;
-    padding: 0.25rem 0;
-  }
-
-  .node {
-    display: flex;
-    align-items: center;
-    gap: 0.25rem;
-    width: 100%;
-    border: none;
-    background: transparent;
-    color: var(--fg);
-    text-align: left;
-    padding: 0.18rem 0.55rem;
-    cursor: pointer;
-    font: inherit;
-    font-size: 0.8rem;
-  }
-
-  .node :global(svg) {
-    flex: none;
-  }
-
-  .schema-name,
-  .node.table {
-    padding-left: 1.3rem;
-  }
-
-  .node.group-name {
-    padding-left: 2rem;
-  }
-
-  .node.table.deeper {
-    padding-left: 2.7rem;
-  }
-
-  .node.db {
-    font-weight: 550;
-  }
-
-  .err.nest {
-    margin-left: 1rem;
   }
 
   .dialog-actions {

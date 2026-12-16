@@ -4,6 +4,7 @@
   import { buildLabel } from '../lib/build-info';
   import { locale, t } from '../lib/i18n';
   import { isDesktop } from '../lib/platform/detect';
+  import { MAX_RECENT_PROJECTS } from '../lib/fs/idb';
   import { isDefaultProjectName, type RecentProject } from '../lib/fs/store';
   import { authState, isAuthenticated } from '../lib/stores/auth';
   import { productChrome, productFeatures } from '../lib/product/features';
@@ -84,13 +85,18 @@
     };
   });
 
+  const recentLimit = desktop ? MAX_RECENT_PROJECTS : 3;
   const cloudRecent = $derived(
     $productChrome && $isAuthenticated
-      ? recent.filter((p): p is Extract<RecentProject, { kind: 'cloud' }> => p.kind === 'cloud').slice(0, 3)
+      ? recent
+          .filter((p): p is Extract<RecentProject, { kind: 'cloud' }> => p.kind === 'cloud')
+          .slice(0, recentLimit)
       : [],
   );
   const localRecent = $derived(
-    recent.filter((p): p is Extract<RecentProject, { kind: 'local' }> => p.kind === 'local').slice(0, 3),
+    recent
+      .filter((p): p is Extract<RecentProject, { kind: 'local' }> => p.kind === 'local')
+      .slice(0, recentLimit),
   );
   const hasRecent = $derived(cloudRecent.length > 0 || localRecent.length > 0);
 </script>

@@ -205,6 +205,59 @@ describe('unwrapModelPayload', () => {
   });
 });
 
+describe('parseDisplaySegments: orphan closing tags', () => {
+  it('drops a closing tag after a self-closing read_file', () => {
+    const segs = parseDisplaySegments(
+      '<read_file path="a.http" start_line="1" end_line="2"/>\n</read_file>',
+    );
+    expect(segs.some((s) => s.kind === 'text')).toBe(false);
+    expect(segs).toContainEqual(
+      expect.objectContaining({ kind: 'action', name: 'read_file', selfClosing: true }),
+    );
+  });
+
+  it('drops a second closing tag after edit_file', () => {
+    const segs = parseDisplaySegments(
+      '<edit_file path="a.http">\nx\n</edit_file>\n</edit_file>',
+    );
+    expect(segs.some((s) => s.kind === 'text')).toBe(false);
+    expect(segs).toContainEqual(
+      expect.objectContaining({ kind: 'action', name: 'edit_file', body: 'x' }),
+    );
+  });
+
+  it('keeps the report line that follows an orphan closing tag', () => {
+    const segs = parseDisplaySegments(
+      '<read_file path="a.http" start_line="1" end_line="2"/>\n</read_file>\nГотово',
+    );
+    const text = segs
+      .filter((s) => s.kind === 'text')
+      .map((s) => s.body)
+      .join('');
+    expect(text.trim()).toBe('Готово');
+    expect(text).not.toContain('</read_file>');
+  });
+
+  it('keeps a closing tag that is inside an edit body', () => {
+    const segs = parseDisplaySegments(
+      '<edit_file path="a.http">\nline\n</read_file>\n</edit_file>',
+    );
+    const action = segs.find((s) => s.kind === 'action');
+    expect(action).toMatchObject({ name: 'edit_file', body: 'line\n</read_file>' });
+    expect(segs.some((s) => s.kind === 'text')).toBe(false);
+  });
+
+  it('hides a streaming closing tag that has no > yet', () => {
+    const segs = parseDisplaySegments('Готово\n</read');
+    const text = segs
+      .filter((s) => s.kind === 'text')
+      .map((s) => s.body)
+      .join('');
+    expect(text).toContain('Готово');
+    expect(text).not.toContain('</');
+  });
+});
+
 describe('parseDisplaySegments: http_request', () => {
   it('shows a request tag as an action', () => {
     const segs = parseDisplaySegments(

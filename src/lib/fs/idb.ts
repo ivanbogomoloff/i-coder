@@ -14,7 +14,7 @@ const LAST_MEMORY_SESSION_KEY = 'lastMemorySession';
 const RECENT_KEY = 'recentProjects';
 export const DB_VERSION = 5;
 export const EMBEDDING_STORE = 'embeddingChunks';
-const MAX_RECENT = 8;
+export const MAX_RECENT_PROJECTS = 10;
 /** A stuck FileSystemHandle.isSameEntry must not hold project open. */
 const SAME_ENTRY_TIMEOUT_MS = 1000;
 
@@ -318,7 +318,7 @@ async function saveRecentProjects(list: RecentProjectRecord[]): Promise<void> {
   const db = await openDb();
   await new Promise<void>((resolve, reject) => {
     const tx = db.transaction(STORE, 'readwrite');
-    tx.objectStore(STORE).put(list.slice(0, MAX_RECENT), RECENT_KEY);
+    tx.objectStore(STORE).put(list.slice(0, MAX_RECENT_PROJECTS), RECENT_KEY);
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
   });
@@ -347,7 +347,7 @@ export async function rememberRecentProject(
   for (const item of cur) {
     if (matchedId && item.kind === 'local' && item.projectId === matchedId) continue;
     next.push(item);
-    if (next.length >= MAX_RECENT) break;
+    if (next.length >= MAX_RECENT_PROJECTS) break;
   }
   await saveRecentProjects(next);
   return projectId;
@@ -373,7 +373,7 @@ export async function rememberRecentNativeProject(
   for (const item of cur) {
     if (item.kind === 'local' && item.nativePath === nativePath) continue;
     next.push(item);
-    if (next.length >= MAX_RECENT) break;
+    if (next.length >= MAX_RECENT_PROJECTS) break;
   }
   await saveRecentProjects(next);
   return projectId;
@@ -387,7 +387,7 @@ export async function rememberRecentCloudProject(projectId: string, name: string
   for (const item of cur) {
     if (item.kind === 'cloud' && item.projectId === projectId) continue;
     next.push(item);
-    if (next.length >= MAX_RECENT) break;
+    if (next.length >= MAX_RECENT_PROJECTS) break;
   }
   await saveRecentProjects(next);
 }

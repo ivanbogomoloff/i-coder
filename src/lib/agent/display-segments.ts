@@ -21,6 +21,12 @@ export type DisplaySegment =
 const TAG_NAMES =
   'thought|create_file|edit_file|read_file|search_code|list_directory|delete_directory|delete_file|rename_file|http_request|db|web_search|fetch_page_text|use_mcp_tool|browser_navigate|browser_snapshot|browser_click|browser_type|browser_key|browser_scroll|switch_mode|start_stage|complete_stage|done|context_tag';
 
+/** A line that is only a protocol closing tag. The paired or self-closing tag was already consumed. */
+const ORPHAN_CLOSE_LINE = new RegExp(
+  `^[ \\t]*</(?:${TAG_NAMES})>[ \\t]*(?:\\r?\\n|$)`,
+  'gim',
+);
+
 /** Closed tags: self-closing or paired. */
 const CLOSED_RE = new RegExp(
   `<(${TAG_NAMES})\\b([^>]*?)(?:\\s*\\/>|>([\\s\\S]*?)<\\/\\1>)`,
@@ -111,10 +117,33 @@ function isLeakedControlText(text: string): boolean {
   return /<\/?assistant(?![a-zA-Z0-9_-])/.test(text);
 }
 
+function stripOrphanClosingTags(text: string): string {
+  ORPHAN_CLOSE_LINE.lastIndex = 0;
+  return text.replace(ORPHAN_CLOSE_LINE, '');
+}
+
 function pushText(segments: DisplaySegment[], text: string) {
-  if (!text.trim()) return;
-  if (isLeakedControlText(text)) return;
-  segments.push({ kind: 'text', body: text });
+  const cleaned = stripOrphanClosingTags(text);
+  if (!cleaned.trim()) return;
+  if (isLeakedControlText(cleaned)) return;
+  segments.push({ kind: 'text', body: cleaned });
+}
+
+/**
+ * Start of a streaming, not yet closed `</tag` prefix at the end of `text`, or -1.
+ * `</`, `</read` and `</read_file` (no `>`) are hidden so the closer does not flash.
+ */
+function partialClosingTagStart(text: string): number {
+  const lt = text.lastIndexOf('<');
+  if (lt < 0 || text.indexOf('>', lt) >= 0) return -1;
+  const typed = text.slice(lt + 1);
+  if (!typed.startsWith('/') || typed.includes('\n')) return -1;
+  const rawName = typed.slice(1);
+  if (rawName.trimStart() !== rawName) return -1;
+  const name = rawName.replace(/[ \t]+$/, '').toLowerCase();
+  if (!/^[a-z0-9_-]*$/.test(name)) return -1;
+  if (name.length === 0) return lt;
+  return TAG_NAMES.split('|').some((tag) => tag.startsWith(name)) ? lt : -1;
 }
 
 /** First closing tag in `after`, when it closes a different protocol tag. */
@@ -178,8 +207,13 @@ function pushGap(segments: DisplaySegment[], text: string, atEnd: boolean) {
     pushText(segments, tail.slice(0, partial.index));
     return;
   }
-  // Unclosed control-token prefix at the end of a stream must not flash in chat.
+  // Unclosed control-token prefix and a half-written closing tag must not flash in chat.
   if (atEnd) {
+    const closePartial = partialClosingTagStart(tail);
+    if (closePartial >= 0) {
+      pushText(segments, tail.slice(0, closePartial));
+      return;
+    }
     const controlPartial = /<\|[^>]*$|<\/?assistant(?![a-zA-Z0-9_-])[^>]*$/.exec(tail);
     if (controlPartial && controlPartial.index !== undefined) {
       pushText(segments, tail.slice(0, controlPartial.index));

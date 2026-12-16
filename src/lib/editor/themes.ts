@@ -523,6 +523,13 @@ const bracketMatchChrome = EditorView.baseTheme({
   },
 });
 
+/** Unused code keeps the hint underline. The tag only fades the span. */
+const unnecessaryCodeChrome = EditorView.baseTheme({
+  '.cm-lintRange.cm-lint-unnecessary': {
+    opacity: '0.45',
+  },
+});
+
 /** Thumb follows the editor theme. The global scrollbar color tracks the IDE chrome. */
 const SCROLLBAR_DARK = 'rgba(180, 188, 198, 0.6)';
 const SCROLLBAR_LIGHT = 'rgba(31, 35, 40, 0.4)';
@@ -565,7 +572,7 @@ const THEMES: Record<Exclude<EditorThemeId, 'github-light'>, Extension> = {
 };
 
 export function themeExtension(id: EditorThemeId): Extension {
-  const chrome = [editorScrollbar, bracketMatchChrome, ...visibleShiftedGlyphs];
+  const chrome = [editorScrollbar, bracketMatchChrome, unnecessaryCodeChrome, ...visibleShiftedGlyphs];
   const theme = id === 'github-light' ? githubLight : (THEMES[id] ?? githubLight);
   return [...chrome, theme, editorTypography, remeasureTypography];
 }
