@@ -45,6 +45,30 @@ describe('isoGit stagedPaths on open', () => {
     expect(stats.createWritableCalls).toBe(before);
   });
 
+  it('colors an untracked file as added, an edit as modified, and a missing file as deleted', async () => {
+    const git = isoGit();
+    const byPath = (paths: { path: string; kind: string }[]) =>
+      [...paths].sort((a, b) => a.path.localeCompare(b.path));
+
+    const fresh = await git.statusSnapshot();
+    expect(fresh.staged).toEqual([]);
+    expect(byPath(fresh.paths)).toEqual([{ path: 'b.txt', kind: 'added' }]);
+
+    await ws.writeFile('a.txt', 'hello\nchanged\n');
+    const edited = await git.statusSnapshot();
+    expect(byPath(edited.paths)).toEqual([
+      { path: 'a.txt', kind: 'modified' },
+      { path: 'b.txt', kind: 'added' },
+    ]);
+
+    await ws.deleteFile('a.txt');
+    const removed = await git.statusSnapshot();
+    expect(byPath(removed.paths)).toEqual([
+      { path: 'a.txt', kind: 'deleted' },
+      { path: 'b.txt', kind: 'added' },
+    ]);
+  });
+
   it('lists an untracked file as modified and an added file as staged', async () => {
     const git = isoGit();
     const modified = await git.compareWorktree('modified');

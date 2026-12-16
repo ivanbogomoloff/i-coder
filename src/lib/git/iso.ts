@@ -17,13 +17,22 @@ import {
 } from 'isomorphic-git';
 import { getWorkspace } from '../fs/store';
 import type { ProjectFs } from '../fs/workspace';
-import type { GitAuthor, GitBackend, GitCompareResult, GitFileStat, GitLogEntry, GitWorktreeScope } from './backend';
+import type {
+  GitAuthor,
+  GitBackend,
+  GitCompareResult,
+  GitFileStat,
+  GitLogEntry,
+  GitPathStatus,
+  GitStatusSnapshot,
+  GitWorktreeScope,
+} from './backend';
 import { GIT_INDEX_OID, GIT_WORKTREE_OID } from './backend';
 import { pushLineCommit, textLineAt } from './line-log';
 import { GIT_WORK_DIR, toGitFs, type GitDisk } from './fs';
 import { branchFromOriginHead } from './origin-head';
 import { commitMatchesQuery, isFullCommitOid } from './commit-query';
-import { isModifiedRow, isStagedRow } from './status';
+import { isModifiedRow, isStagedRow, pathKind } from './status';
 
 let statusCache: object = {};
 let stageOids: Promise<Map<string, string>> | null = null;
@@ -149,6 +158,25 @@ async function indexBlobText(fs: ReturnType<typeof toGitFs>, filepath: string): 
   }
 }
 
+/** `cache` пустой для вкладок: общий `statusCache` может отстать от только что записанного файла. */
+async function readStatusSnapshot(cache: object): Promise<GitStatusSnapshot> {
+  const { fs } = requireGit();
+  const matrix = await statusMatrix({
+    fs,
+    dir: GIT_WORK_DIR,
+    cache,
+    refresh: false,
+  });
+  const staged: string[] = [];
+  const paths: GitPathStatus[] = [];
+  for (const [path, head, workdir, stage] of matrix) {
+    if (isStagedRow(head, stage)) staged.push(path);
+    const kind = pathKind(head, workdir, stage);
+    if (kind) paths.push({ path, kind });
+  }
+  return { staged, paths };
+}
+
 async function worktreeFiles(fs: ReturnType<typeof toGitFs>, scope: GitWorktreeScope): Promise<GitFileStat[]> {
   const matrix = await statusMatrix({
     fs,
@@ -243,18 +271,10 @@ export function isoGit(): GitBackend {
       });
     },
     async stagedPaths() {
-      const { fs } = requireGit();
-      const matrix = await statusMatrix({
-        fs,
-        dir: GIT_WORK_DIR,
-        cache: statusCache,
-        refresh: false,
-      });
-      const staged: string[] = [];
-      for (const [path, head, , stage] of matrix) {
-        if (isStagedRow(head, stage)) staged.push(path);
-      }
-      return staged;
+      return (await readStatusSnapshot(statusCache)).staged;
+    },
+    async statusSnapshot() {
+      return readStatusSnapshot({});
     },
     async addFile(filepath) {
       const { fs } = requireGit();

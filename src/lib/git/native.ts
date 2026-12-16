@@ -6,6 +6,7 @@ import type {
   GitCompareResult,
   GitLineLog,
   GitLogEntry,
+  GitStatusSnapshot,
 } from './backend';
 
 type NativeLogRow = {
@@ -77,6 +78,9 @@ export function nativeGit(rootPath: string): GitBackend {
     },
     stagedPaths() {
       return invoke<string[]>('git_staged', { dir: rootPath });
+    },
+    statusSnapshot() {
+      return invoke<GitStatusSnapshot>('git_status_snapshot', { dir: rootPath });
     },
     addFile(filepath) {
       return invoke<void>('git_add', { dir: rootPath, path: filepath });

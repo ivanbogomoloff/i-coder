@@ -48,6 +48,20 @@ export const GIT_WORKTREE_OID = ':worktree';
 
 export type GitWorktreeScope = 'modified' | 'staged';
 
+/** Цвет вкладки относительно HEAD. Удаление важнее правки, отсутствие в HEAD — новый файл. */
+export type GitPathKind = 'added' | 'modified' | 'deleted';
+
+export type GitPathStatus = {
+  path: string;
+  kind: GitPathKind;
+};
+
+/** Один `git status`: индекс для дерева и вид файла для вкладок. */
+export type GitStatusSnapshot = {
+  staged: string[];
+  paths: GitPathStatus[];
+};
+
 /** Operations the IDE already uses. Web and desktop implement this the same way. */
 export interface GitBackend {
   logFile(filepath: string, depth: number): Promise<GitLogEntry[]>;
@@ -59,6 +73,8 @@ export interface GitBackend {
   headOid(): Promise<string>;
   checkoutFile(filepath: string): Promise<void>;
   stagedPaths(): Promise<string[]>;
+  /** Свежий статус без кеша isomorphic-git: и staged-пути, и вид каждого файла. */
+  statusSnapshot(): Promise<GitStatusSnapshot>;
   addFile(filepath: string): Promise<void>;
   commitHead(message: string, author: GitAuthor): Promise<string>;
   branches(): Promise<GitBranches>;

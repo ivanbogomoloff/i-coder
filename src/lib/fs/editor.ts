@@ -955,6 +955,9 @@ export async function saveFile(path: string) {
   unmarkChanged(path);
   const { refreshCloudDirtyFlag } = await import('./store');
   refreshCloudDirtyFlag();
+  void import('../git/repo')
+    .then((mod) => mod.refreshStagedPaths())
+    .catch(() => {});
 }
 
 function fileBaseName(path: string): string {

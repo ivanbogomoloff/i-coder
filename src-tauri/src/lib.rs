@@ -315,6 +315,7 @@ pub fn run() {
             git::git_head,
             git::git_checkout_file,
             git::git_staged,
+            git::git_status_snapshot,
             git::git_add,
             git::git_commit,
             git::git_branches,

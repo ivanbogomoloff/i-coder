@@ -21,6 +21,7 @@ import {
   type GitFileStat,
   type GitLineLog,
   type GitLogEntry,
+  type GitPathKind,
   type GitWorktreeScope,
 } from './backend';
 import { lineChangeCounts } from './line-diff';
@@ -40,6 +41,8 @@ export const hasGitStore = writable(false);
 /** Increments when HEAD may have moved, so editors reload the git baseline. */
 export const gitBaselineRevision = writable(0);
 export const stagedPathsStore = writable<Set<string>>(new Set());
+/** Вид файла относительно HEAD. Нет записи — файл чистый. */
+export const gitPathStatusStore = writable<Map<string, GitPathKind>>(new Map());
 export const gitHistoryTarget = writable<GitHistoryTarget | null>(null);
 export const currentBranchStore = writable<string | null>(null);
 
@@ -70,6 +73,7 @@ export function resetGitState() {
   branchToken += 1;
   hasGitStore.set(false);
   stagedPathsStore.set(new Set());
+  gitPathStatusStore.set(new Map());
   gitHistoryTarget.set(null);
   currentBranchStore.set(null);
   resetIsoGitCache();
@@ -129,6 +133,7 @@ export async function detectRepo(): Promise<boolean> {
       stopBranchWatch();
       branchToken += 1;
       stagedPathsStore.set(new Set());
+      gitPathStatusStore.set(new Map());
       currentBranchStore.set(null);
       resetIsoGitCache();
     } else {
@@ -241,16 +246,25 @@ function bumpGitBaseline(): void {
   gitBaselineRevision.update((n) => n + 1);
 }
 
+function applyStatusSnapshot(staged: Iterable<string>, paths: Iterable<[string, GitPathKind]>): void {
+  stagedPathsStore.set(new Set(staged));
+  gitPathStatusStore.set(new Map(paths));
+}
+
 export async function refreshStagedPaths(): Promise<void> {
   if (!get(hasGitStore)) {
-    stagedPathsStore.set(new Set());
+    applyStatusSnapshot([], []);
     return;
   }
   try {
     const git = await backend();
-    stagedPathsStore.set(new Set(await git.stagedPaths()));
+    const snap = await git.statusSnapshot();
+    applyStatusSnapshot(
+      snap.staged,
+      snap.paths.map((row) => [row.path, row.kind]),
+    );
   } catch {
-    stagedPathsStore.set(new Set());
+    applyStatusSnapshot([], []);
   }
   bumpGitBaseline();
 }

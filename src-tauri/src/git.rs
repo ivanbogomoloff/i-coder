@@ -45,30 +45,102 @@ pub fn parse_git_log(stdout: &str) -> Vec<GitLogRow> {
     rows
 }
 
-/// Porcelain v1 `-z`: index column (first byte) other than space or `?` is staged.
+#[derive(Serialize, Debug, PartialEq, Eq, Clone)]
+pub struct GitPathStatus {
+    pub path: String,
+    pub kind: String,
+}
+
+#[derive(Serialize, Debug, PartialEq, Eq, Clone)]
+pub struct GitStatusSnapshot {
+    pub staged: Vec<String>,
+    pub paths: Vec<GitPathStatus>,
+}
+
+fn prefer_kind<'a>(current: &'a str, next: &'a str) -> &'a str {
+    if current == "deleted" || next == "deleted" {
+        "deleted"
+    } else if current == "added" || next == "added" {
+        "added"
+    } else {
+        "modified"
+    }
+}
+
+fn push_kind(paths: &mut Vec<GitPathStatus>, path: &str, kind: &str) {
+    if path.is_empty() {
+        return;
+    }
+    if let Some(existing) = paths.iter_mut().find(|row| row.path == path) {
+        existing.kind = prefer_kind(&existing.kind, kind).to_string();
+        return;
+    }
+    paths.push(GitPathStatus {
+        path: path.to_string(),
+        kind: kind.to_string(),
+    });
+}
+
+/// `XY` porcelain v1. Удаление важнее добавления и правки.
+fn kind_of(index: char, worktree: char) -> Option<&'static str> {
+    if index == '!' || worktree == '!' {
+        return None;
+    }
+    if index == 'D' || worktree == 'D' {
+        return Some("deleted");
+    }
+    if index == '?' || index == 'A' || worktree == 'A' {
+        return Some("added");
+    }
+    if matches!(index, 'M' | 'T' | 'U') || matches!(worktree, 'M' | 'T' | 'U') {
+        return Some("modified");
+    }
+    None
+}
+
+/// Porcelain v1 `-z`: staged paths (index column) and a tab kind per path.
 /// Renames and copies put the destination path in the following NUL record.
-pub fn parse_staged_porcelain(stdout: &str) -> Vec<String> {
+pub fn parse_status_porcelain(stdout: &str) -> GitStatusSnapshot {
     let mut parts = stdout.split('\0').filter(|item| !item.is_empty());
     let mut staged = Vec::new();
+    let mut paths = Vec::new();
     while let Some(entry) = parts.next() {
         let bytes = entry.as_bytes();
         if bytes.len() < 4 || bytes[2] != b' ' {
             continue;
         }
         let index = bytes[0] as char;
+        let worktree = bytes[1] as char;
         if index == 'R' || index == 'C' {
+            let src = &entry[3..];
             if let Some(dest) = parts.next() {
                 if !dest.is_empty() {
                     staged.push(dest.to_string());
                 }
+                if index == 'R' {
+                    push_kind(&mut paths, src, "deleted");
+                }
+                let dest_kind = if worktree == 'D' { "deleted" } else { "added" };
+                push_kind(&mut paths, dest, dest_kind);
             }
+            continue;
+        }
+        if index == '!' || worktree == '!' {
             continue;
         }
         if index != ' ' && index != '?' {
             staged.push(entry[3..].to_string());
         }
+        if let Some(kind) = kind_of(index, worktree) {
+            push_kind(&mut paths, &entry[3..], kind);
+        }
     }
-    staged
+    GitStatusSnapshot { staged, paths }
+}
+
+/// Index column other than space or `?` is staged.
+pub fn parse_staged_porcelain(stdout: &str) -> Vec<String> {
+    parse_status_porcelain(stdout).staged
 }
 
 fn require_repo_dir(dir: &str) -> Result<PathBuf, String> {
@@ -434,12 +506,17 @@ pub fn git_checkout_file(dir: String, path: String) -> Result<(), String> {
 
 #[tauri::command]
 pub fn git_staged(dir: String) -> Result<Vec<String>, String> {
+    Ok(git_status_snapshot(dir)?.staged)
+}
+
+#[tauri::command]
+pub fn git_status_snapshot(dir: String) -> Result<GitStatusSnapshot, String> {
     let dir = require_repo_dir(&dir)?;
     let text = success_text(run_git(
         Some(&dir),
         &["status", "--porcelain=v1", "-z"],
     )?)?;
-    Ok(parse_staged_porcelain(&text))
+    Ok(parse_status_porcelain(&text))
 }
 
 #[tauri::command]
@@ -685,7 +762,7 @@ mod tests {
     use super::{
         branch_from_origin_symbolic, count_new_file, is_hex_prefix, parse_branch_names, parse_conflict_paths,
         parse_git_log, parse_numstat,
-        parse_staged_porcelain, require_line,
+        parse_staged_porcelain, parse_status_porcelain, require_line,
     };
 
     #[test]
@@ -728,6 +805,40 @@ ddd\u{1f}Bob\u{1f}1710001111\u{1f}\u{1f}root
                 "new.ts".to_string(),
             ]
         );
+    }
+
+    #[test]
+    fn status_porcelain_kinds_for_tabs() {
+        let raw = "M  src/a.ts\0 M src/b.ts\0?? src/c.ts\0MM src/d.ts\0D  gone.ts\0 D work.ts\0AM new.ts\0MD both.ts\0UU conflict.ts\0R  old.ts\0renamed.ts\0RM from.ts\0to.ts\0C  kept.ts\0copy.ts\0RD src.ts\0dropped.ts\0D  cached.ts\0?? cached.ts\0!! skip.ts\0";
+        let snap = parse_status_porcelain(raw);
+        let kind = |path: &str| {
+            snap.paths
+                .iter()
+                .find(|row| row.path == path)
+                .map(|row| row.kind.as_str())
+        };
+        assert_eq!(kind("src/a.ts"), Some("modified"));
+        assert_eq!(kind("src/b.ts"), Some("modified"));
+        assert_eq!(kind("src/c.ts"), Some("added"));
+        assert_eq!(kind("src/d.ts"), Some("modified"));
+        assert_eq!(kind("gone.ts"), Some("deleted"));
+        assert_eq!(kind("work.ts"), Some("deleted"));
+        assert_eq!(kind("new.ts"), Some("added"));
+        assert_eq!(kind("both.ts"), Some("deleted"));
+        assert_eq!(kind("conflict.ts"), Some("modified"));
+        assert_eq!(kind("old.ts"), Some("deleted"));
+        assert_eq!(kind("renamed.ts"), Some("added"));
+        assert_eq!(kind("from.ts"), Some("deleted"));
+        assert_eq!(kind("to.ts"), Some("added"));
+        assert_eq!(kind("kept.ts"), None);
+        assert_eq!(kind("copy.ts"), Some("added"));
+        assert_eq!(kind("src.ts"), Some("deleted"));
+        assert_eq!(kind("dropped.ts"), Some("deleted"));
+        assert_eq!(kind("cached.ts"), Some("deleted"));
+        assert_eq!(kind("skip.ts"), None);
+        assert!(snap.staged.iter().any(|path| path == "copy.ts"));
+        assert!(!snap.staged.iter().any(|path| path == "src/b.ts"));
+        assert!(!snap.staged.iter().any(|path| path == "src/c.ts"));
     }
 
     #[test]

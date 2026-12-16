@@ -40,6 +40,7 @@
     tabReveal,
   } from '../lib/fs/editor';
   import { commitDiffs } from '../lib/git/commit-diff';
+  import { gitPathStatusStore, hasGitStore } from '../lib/git/repo';
   import { commitDiffOid } from '../lib/git/commit-diff-id';
   import { isPasteMediaPath, isPasteTab, pasteMediaStore } from '../lib/fs/paste-tab';
   import { encodingLabel, FILE_ENCODINGS, lineEndingLabel } from '../lib/fs/text-encoding';
@@ -908,9 +909,16 @@
         {@const file = $openFiles.find((f) => f.path === path)}
         {@const dirty =
           file?.dirty || isPasteMediaPath(path) || $imageEditStore.has(path)}
+        {@const gitKind =
+          $hasGitStore && !isVirtualTab(path) && !isPasteTab(path)
+            ? $gitPathStatusStore.get(path)
+            : undefined}
         <button
           class="tab"
           data-tab={path}
+          class:git-added={gitKind === 'added'}
+          class:git-modified={gitKind === 'modified'}
+          class:git-deleted={gitKind === 'deleted'}
           class:active={activeTab === path}
           type="button"
           onpointerdown={(e) => onTabPointerDown(e, path)}
@@ -931,7 +939,9 @@
           {:else if isCommitSearchTab(path) || isReferencesTab(path) || isFolderSearchTab(path)}
             <span class="tab-icon" aria-hidden="true"><Search size={13} /></span>
           {/if}
-          <span class="label">{tabLabel(path)}{dirty ? ' •' : ''}</span>
+          <span class="title">
+            <span class="label">{tabLabel(path)}</span>{#if dirty}<span class="dirty"> •</span>{/if}
+          </span>
           <span
             class="x"
             role="button"
@@ -1304,6 +1314,25 @@
     border-top-color: var(--accent);
     color: var(--fg);
     background: color-mix(in srgb, var(--accent) 8%, var(--bg));
+  }
+
+  .title {
+    display: inline-flex;
+    align-items: baseline;
+    min-width: 0;
+  }
+
+  .tab.git-added .label {
+    color: var(--success);
+  }
+
+  .tab.git-modified .label {
+    color: var(--warning);
+  }
+
+  .tab.git-deleted .label {
+    color: var(--danger);
+    text-decoration: line-through;
   }
 
   .x {

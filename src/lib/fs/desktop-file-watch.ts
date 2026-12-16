@@ -20,6 +20,8 @@ let ticking = false;
 let generation = 0;
 /** Last seen `size:mtimeMs` for an open path. Absent until the first stat. */
 const signatures = new Map<string, string>();
+/** Missing paths already reported, so a deleted tab does not run `git status` on every tick. */
+const reportedMissing = new Set<string>();
 
 function diskSignature(stat: { size: number; mtimeMs: number }): string | null {
   if (!(stat.mtimeMs > 0)) return null;
@@ -45,6 +47,13 @@ export function stopDesktopOpenFileWatch(): void {
   }
   ticking = false;
   signatures.clear();
+  reportedMissing.clear();
+}
+
+function refreshGitStatus(): void {
+  void import('../git/repo')
+    .then((mod) => mod.refreshStagedPaths())
+    .catch(() => {});
 }
 
 /** One pass over open tabs. Exported for tests. */
@@ -73,15 +82,24 @@ export async function pollDesktopOpenFiles(): Promise<void> {
 async function watchOpenPath(fs: AnyWorkspaceFs, path: string, gen: number): Promise<void> {
   if (isVirtualTab(path) || isPasteTab(path) || isImageEditDirty(path)) return;
   const existing = get(openFiles).find((file) => file.path === path);
-  if (existing?.dirty) return;
 
-  let stat: { size: number; mtimeMs: number };
+  let stat: { size: number; mtimeMs: number } | null = null;
   try {
     stat = await fs.fileStat(path);
   } catch {
-    return;
+    stat = null;
   }
   if (gen !== generation) return;
+
+  if (!stat) {
+    signatures.delete(path);
+    if (!reportedMissing.has(path)) {
+      reportedMissing.add(path);
+      refreshGitStatus();
+    }
+    return;
+  }
+  reportedMissing.delete(path);
 
   const sig = diskSignature(stat);
   const prev = sig ? signatures.get(path) : undefined;
@@ -89,6 +107,13 @@ async function watchOpenPath(fs: AnyWorkspaceFs, path: string, gen: number): Pro
   // First sighting records the signature. The tab was just read from disk.
   if (sig && prev == null) {
     signatures.set(path, sig);
+    return;
+  }
+
+  // Dirty buffer stays. The disk copy still changed, so the tab color follows git.
+  if (existing?.dirty) {
+    if (sig) signatures.set(path, sig);
+    refreshGitStatus();
     return;
   }
 
@@ -106,4 +131,5 @@ async function watchOpenPath(fs: AnyWorkspaceFs, path: string, gen: number): Pro
     mediaPreviewEpoch.update((cur) => ({ ...cur, [path]: (cur[path] ?? 0) + 1 }));
   }
   if (sig) signatures.set(path, sig);
+  refreshGitStatus();
 }
