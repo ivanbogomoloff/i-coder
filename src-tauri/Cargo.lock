@@ -2336,6 +2336,7 @@ dependencies = [
  "base64 0.22.1",
  "flate2",
  "futures-util",
+ "getrandom 0.2.17",
  "grep-regex",
  "grep-searcher",
  "htmd",

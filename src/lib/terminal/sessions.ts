@@ -8,6 +8,13 @@ import { tr } from '../i18n';
 import { isDesktop } from '../platform/detect';
 import { ui } from '../stores/app';
 import { type TerminalApprovalRequest, addTerminalApproval } from './approvals';
+import {
+  createTerminalInputGate,
+  demoteTerminalInput,
+  promoteTerminalInput,
+  routeTerminalInput,
+  type TerminalInputGate,
+} from './input-socket';
 import { createUtf8Stream } from './utf8-stream';
 import type { TerminalView, TerminalViewHandlers } from './xterm';
 
@@ -38,6 +45,15 @@ type Runtime = {
 const BACKLOG_LIMIT = 1_000_000;
 
 const runtimes = new Map<string, Runtime>();
+/** How long a keystroke waits for the local socket before falling back to invoke. */
+const INPUT_CONNECT_MS = 1500;
+
+type InputLink = {
+  gate: TerminalInputGate;
+  socket: WebSocket | null;
+};
+
+const inputs = new Map<string, InputLink>();
 let userTitleCounter = 0;
 let eventsReady: Promise<void> | null = null;
 let focusWatchReady = false;
@@ -151,13 +167,15 @@ export async function openTerminal(opts: {
     else early.push(bytes);
   };
 
-  const id = await invokeCommand<string>('terminal_open', {
+  const opened = await invokeCommand<{ id: string; inputUrl?: string }>('terminal_open', {
     cwd: opts.cwd,
     cols: 100,
     rows: 24,
     agent: opts.kind === 'agent',
     onData: channel,
   });
+  const id = opened.id;
+  connectInput(id, opened.inputUrl ?? '');
 
   let title = opts.title;
   if (!title) {
@@ -174,11 +192,117 @@ export async function openTerminal(opts: {
   return id;
 }
 
-export function writeTerminal(id: string, data: string): void {
+function invokeWrite(id: string, data: string): void {
   void invokeCommand('terminal_write', { id, data }).catch((e) => console.warn('terminal_write', e));
 }
 
+function flushInvoke(id: string, chunks: string[]): void {
+  for (const chunk of chunks) invokeWrite(id, chunk);
+}
+
+/** Handshake failed or the socket dropped. Queued bytes go out through invoke, in order. */
+function giveUpInput(id: string, link: InputLink, extra: string[] = []): void {
+  if (inputs.get(id) !== link || link.gate.mode === 'invoke') {
+    flushInvoke(id, extra);
+    return;
+  }
+  const ws = link.socket;
+  link.socket = null;
+  if (ws) {
+    ws.onopen = null;
+    ws.onclose = null;
+    try {
+      ws.close();
+    } catch {
+      // The socket is already closing.
+    }
+  }
+  flushInvoke(id, [...demoteTerminalInput(link.gate), ...extra]);
+}
+
+function connectInput(id: string, inputUrl: string): void {
+  const gate = createTerminalInputGate(inputUrl);
+  const link: InputLink = { gate, socket: null };
+  inputs.set(id, link);
+  if (gate.mode === 'invoke') return;
+
+  let ws: WebSocket;
+  try {
+    ws = new WebSocket(inputUrl);
+  } catch (error) {
+    console.warn('terminal input', error);
+    flushInvoke(id, demoteTerminalInput(gate));
+    return;
+  }
+  link.socket = ws;
+  const timer = setTimeout(() => {
+    if (inputs.get(id) === link && gate.mode === 'pending') giveUpInput(id, link);
+  }, INPUT_CONNECT_MS);
+  ws.onopen = () => {
+    clearTimeout(timer);
+    if (inputs.get(id) !== link || gate.mode !== 'pending') return;
+    const queued = promoteTerminalInput(gate);
+    for (let index = 0; index < queued.length; index += 1) {
+      try {
+        ws.send(queued[index]);
+      } catch (error) {
+        console.warn('terminal input', error);
+        giveUpInput(id, link, queued.slice(index));
+        return;
+      }
+    }
+  };
+  ws.onclose = () => {
+    clearTimeout(timer);
+    if (inputs.get(id) !== link || gate.mode === 'invoke') return;
+    link.socket = null;
+    flushInvoke(id, demoteTerminalInput(gate));
+  };
+}
+
+function dropInput(id: string): void {
+  const link = inputs.get(id);
+  if (!link) return;
+  inputs.delete(id);
+  const ws = link.socket;
+  link.socket = null;
+  if (!ws) return;
+  ws.onopen = null;
+  ws.onclose = null;
+  try {
+    ws.close();
+  } catch {
+    // The socket is already closed.
+  }
+}
+
+export function writeTerminal(id: string, data: string): void {
+  const link = inputs.get(id);
+  if (!link) {
+    invokeWrite(id, data);
+    return;
+  }
+  const route = routeTerminalInput(link.gate, data);
+  if (route === 'queued') return;
+  if (route === 'invoke') {
+    invokeWrite(id, data);
+    return;
+  }
+  const ws = link.socket;
+  if (!ws) {
+    giveUpInput(id, link, [data]);
+    return;
+  }
+  try {
+    ws.send(data);
+  } catch (error) {
+    console.warn('terminal input', error);
+    giveUpInput(id, link, [data]);
+  }
+}
+
 function forgetTerminal(id: string): void {
+  dropInput(id);
   const runtime = runtimes.get(id);
   if (runtime) {
     runtime.view?.dispose();

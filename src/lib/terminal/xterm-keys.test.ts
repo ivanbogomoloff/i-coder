@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('@xterm/xterm', () => ({ Terminal: class {} }));
 vi.mock('@xterm/addon-fit', () => ({ FitAddon: class {} }));
 vi.mock('@xterm/addon-webgl', () => ({ WebglAddon: class {} }));
+vi.mock('@xterm/addon-canvas', () => ({ CanvasAddon: class {} }));
 vi.mock('@xterm/xterm/css/xterm.css', () => ({}));
 
 import { handleTerminalCopyKey, remapAltArrowSequences, type TerminalCopyKeyEvent } from './xterm';

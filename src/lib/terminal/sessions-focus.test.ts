@@ -35,7 +35,7 @@ vi.mock('@tauri-apps/api/core', () => {
     },
     invoke: vi.fn(async (command: string, args?: { onData?: { onmessage: ((data: ArrayBuffer) => void) | null } }) => {
       if (command === 'terminal_open' && args?.onData) openDataChannel = args.onData;
-      return `pty-focus-${++ptyCounter}`;
+      return { id: `pty-focus-${++ptyCounter}`, inputUrl: '' };
     }),
   };
 });

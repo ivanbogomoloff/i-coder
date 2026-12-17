@@ -4,8 +4,10 @@
  */
 import { Terminal, type ITerminalAddon, type ITheme } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
+import { CanvasAddon } from '@xterm/addon-canvas';
 import { WebglAddon } from '@xterm/addon-webgl';
 import '@xterm/xterm/css/xterm.css';
+import { glRendererName, prefersTerminalWebgl, type GlRendererProbe } from './xterm-renderer';
 
 export type TerminalView = {
   write(data: string): void;
@@ -146,13 +148,17 @@ type TerminalWebglAddon = ITerminalAddon & {
   onContextLoss(handler: () => void): void;
 };
 
-/** Loads the WebGL renderer. A context loss or a missing GPU falls back to the DOM renderer. */
+/**
+ * Loads the WebGL renderer. A context loss calls `onLost` once (the view switches to canvas).
+ * A failure to start does not: the caller picks the next renderer.
+ */
 export function attachTerminalWebgl(
   term: { loadAddon(addon: ITerminalAddon): void },
   addon: TerminalWebglAddon,
+  onLost?: () => void,
 ): { dispose(): void } | null {
   let dropped = false;
-  const drop = () => {
+  const release = () => {
     if (dropped) return;
     dropped = true;
     try {
@@ -161,15 +167,58 @@ export function attachTerminalWebgl(
       // The renderer is already gone after a context loss.
     }
   };
+  const drop = () => {
+    if (dropped) return;
+    release();
+    onLost?.();
+  };
   try {
     addon.onContextLoss(drop);
     term.loadAddon(addon);
   } catch (error) {
     console.warn('terminal webgl', error);
-    drop();
+    release();
     return null;
   }
   return { dispose: drop };
+}
+
+export type TerminalRendererName = 'webgl' | 'canvas' | 'dom';
+
+/**
+ * xterm 6 dropped addon-canvas. 0.7.0 is the last release (peer xterm 5) and still
+ * attaches through `_core._renderService`. A throw leaves the DOM renderer in place.
+ */
+function attachTerminalCanvas(term: { loadAddon(addon: ITerminalAddon): void }): { dispose(): void } | null {
+  try {
+    const addon = new CanvasAddon();
+    term.loadAddon(addon);
+    return addon;
+  } catch (error) {
+    console.warn('terminal canvas', error);
+    return null;
+  }
+}
+
+function probeGlRenderer(): string | null {
+  if (typeof document === 'undefined') return null;
+  let canvas: HTMLCanvasElement;
+  try {
+    canvas = document.createElement('canvas');
+  } catch {
+    return null;
+  }
+  const gl = canvas.getContext('webgl2') ?? canvas.getContext('webgl');
+  if (!gl) return null;
+  const probe: GlRendererProbe = {
+    getExtension: (name) => gl.getExtension(name) as { UNMASKED_RENDERER_WEBGL: number } | null,
+    getParameter: (pname) => gl.getParameter(pname),
+  };
+  try {
+    return glRendererName(probe);
+  } finally {
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+  }
 }
 
 export type TerminalViewHandlers = {
@@ -219,13 +268,43 @@ export function createTerminalView(el: HTMLElement, handlers: TerminalViewHandle
   const helper = el.querySelector('textarea.xterm-helper-textarea');
   if (helper instanceof HTMLTextAreaElement) protectTerminalHelperTextarea(helper, isLinuxPlatform());
 
-  let webgl: { dispose(): void } | null = null;
-  try {
-    webgl = attachTerminalWebgl(term, new WebglAddon());
-  } catch (error) {
-    console.warn('terminal webgl', error);
-    webgl = null;
+  let disposed = false;
+  let renderer: { dispose(): void } | null = null;
+  let mode: TerminalRendererName = 'dom';
+  const useCanvas = () => {
+    const canvas = attachTerminalCanvas(term);
+    if (!canvas) {
+      mode = 'dom';
+      renderer = null;
+      return;
+    }
+    mode = 'canvas';
+    renderer = canvas;
+  };
+  if (prefersTerminalWebgl(probeGlRenderer())) {
+    let lost = false;
+    const onLost = () => {
+      if (disposed || lost) return;
+      lost = true;
+      useCanvas();
+      console.info('terminal renderer', mode);
+    };
+    try {
+      const attached = attachTerminalWebgl(term, new WebglAddon(), onLost);
+      if (!lost && attached) {
+        renderer = attached;
+        mode = 'webgl';
+      } else if (!lost) {
+        useCanvas();
+      }
+    } catch (error) {
+      console.warn('terminal webgl', error);
+      if (!lost) useCanvas();
+    }
+  } else {
+    useCanvas();
   }
+  console.info('terminal renderer', mode);
 
   const inputSub = term.onData((data) => handlers.onInput(remapAltArrowSequences(data)));
   const resizeSub = term.onResize(({ cols, rows }) => handlers.onResize(cols, rows));
@@ -233,7 +312,6 @@ export function createTerminalView(el: HTMLElement, handlers: TerminalViewHandle
     handleTerminalCopyKey(event, term.getSelection(), isMacPlatform(), copyTerminalSelection),
   );
 
-  let disposed = false;
   const safeFit = () => {
     if (disposed) return;
     const visibility = getComputedStyle(el).visibility;
@@ -281,8 +359,8 @@ export function createTerminalView(el: HTMLElement, handlers: TerminalViewHandle
       if (disposed) return;
       releaseOsSelection();
       disposed = true;
-      webgl?.dispose();
-      webgl = null;
+      renderer?.dispose();
+      renderer = null;
       observer.disconnect();
       themeObserver.disconnect();
       el.removeEventListener('contextmenu', onContextMenu, { capture: true });

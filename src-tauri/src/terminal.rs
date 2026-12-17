@@ -1,5 +1,6 @@
 //! Встроенный терминал (desktop). Два вида сеансов:
-//! - пользовательские: терминал во вкладке, ввод человека пишется напрямую через `terminal_write`;
+//! - пользовательские: терминал во вкладке, ввод человека пишется в PTY через локальный
+//!   WebSocket (`input_socket`). `terminal_write` остаётся запасным путём;
 //! - агентский (`agent: true`): в PTY команды агента попадают только через `agent_run_command`,
 //!   который сначала проверяет команду (`policy::check`) и при риске ждёт подтверждения человека.
 //!
@@ -8,6 +9,7 @@
 //! Кнопка «Стоп» зовёт `agent_cancel_command`: Ctrl+C, затем SIGTERM и SIGKILL
 //! группе переднего плана. Оболочка сеанса остаётся.
 
+mod input_socket;
 mod policy;
 
 use std::collections::HashMap;
@@ -113,6 +115,13 @@ pub struct TerminalState {
 #[serde(rename_all = "camelCase")]
 struct ExitEvent {
     id: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct TerminalOpenResult {
+    pub(crate) id: String,
+    pub(crate) input_url: String,
 }
 
 #[derive(Serialize, Clone)]
@@ -937,7 +946,7 @@ pub fn terminal_open(
     rows: u16,
     agent: bool,
     on_data: Channel,
-) -> Result<String, String> {
+) -> Result<TerminalOpenResult, String> {
     let path = PathBuf::from(&cwd);
     if !path.is_absolute() || !path.is_dir() {
         return Err("Нужна существующая папка проекта".into());
@@ -945,6 +954,7 @@ pub fn terminal_open(
     let id = new_id(&state);
     let exit_id = id.clone();
     let exit_app = app.clone();
+    let exit_input_id = exit_id.clone();
     #[cfg(windows)]
     let shell_args: &[&str] = &[];
     #[cfg(not(windows))]
@@ -959,23 +969,44 @@ pub fn terminal_open(
         None,
         Some(on_data),
         Some(Box::new(move || {
+            input_socket::disconnect_session(&exit_input_id);
             if let Ok(mut sessions) = exit_app.state::<TerminalState>().sessions.lock() {
                 sessions.remove(&exit_id);
             }
             let _ = exit_app.emit("terminal-exit", ExitEvent { id: exit_id });
         })),
     )?;
-    lock(&state.sessions)?.insert(id.clone(), session);
-    Ok(id)
+    lock(&state.sessions)?.insert(id.clone(), session.clone());
+    let input_url = match input_socket::shared_server() {
+        Some(server) => {
+            let writing = session;
+            server.register(
+                id.clone(),
+                Arc::new(move |data| {
+                    write_session_bytes(&writing, data).map_err(|message| {
+                        std::io::Error::new(std::io::ErrorKind::Other, message)
+                    })
+                }),
+            );
+            server.url_for(&id)
+        }
+        None => String::new(),
+    };
+    Ok(TerminalOpenResult { id, input_url })
+}
+
+fn write_session_bytes(session: &Session, data: &[u8]) -> Result<(), String> {
+    let mut writer = lock(&session.writer)?;
+    writer.write_all(data).map_err(|e| e.to_string())?;
+    writer.flush().map_err(|e| e.to_string())
 }
 
 /// Ввод человека в пользовательский терминал. Агент сюда не ходит.
+/// Запасной путь, если локальный сокет не открылся.
 #[tauri::command]
 pub fn terminal_write(id: String, data: String, state: State<'_, TerminalState>) -> Result<(), String> {
     let session = find_session(&state, &id)?;
-    let mut writer = lock(&session.writer)?;
-    writer.write_all(data.as_bytes()).map_err(|e| e.to_string())?;
-    writer.flush().map_err(|e| e.to_string())
+    write_session_bytes(&session, data.as_bytes())
 }
 
 #[tauri::command]
@@ -987,6 +1018,7 @@ pub fn terminal_resize(id: String, cols: u16, rows: u16, state: State<'_, Termin
 
 #[tauri::command]
 pub fn terminal_close(id: String, state: State<'_, TerminalState>) -> Result<(), String> {
+    input_socket::disconnect_session(&id);
     let removed = lock(&state.sessions)?.remove(&id);
     if let Some(session) = removed {
         kill_session(&session);
@@ -997,6 +1029,7 @@ pub fn terminal_close(id: String, state: State<'_, TerminalState>) -> Result<(),
 /// Закрывает все сеансы, например при смене проекта.
 #[tauri::command]
 pub fn terminal_close_all(state: State<'_, TerminalState>) -> Result<(), String> {
+    input_socket::disconnect_all();
     let sessions: Vec<Arc<Session>> = lock(&state.sessions)?.drain().map(|(_, s)| s).collect();
     for session in sessions {
         kill_session(&session);
