@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Copy, Pencil, Plus, Trash2 } from 'lucide-svelte';
+  import { ChevronRight, Copy, Pencil, Plus, Trash2 } from 'lucide-svelte';
   import { tick } from 'svelte';
   import { isDesktop } from '../lib/platform/detect';
   import { rootMakefileName, rootTaskfileName } from '../lib/automation/project-tasks';
@@ -42,6 +42,7 @@
   let status = $state('');
   let editing = $state(false);
   let editId = $state<string | null>(null);
+  let copyAfterId = $state<string | null>(null);
 
   let target = $state('');
   let name = $state('');
@@ -59,8 +60,10 @@
   let checkBusy = $state(false);
   let formEl = $state<HTMLDivElement | null>(null);
   let nameInput = $state<HTMLInputElement | null>(null);
+  let aiFormEl = $state<HTMLDivElement | null>(null);
 
   const scripts = $derived($automationPrefs.scripts);
+  const showCreateForm = $derived(editing && editId === null && copyAfterId === null);
   const enabled = $derived($automationPrefs.enabled);
   const aiActions = $derived($automationPrefs.aiActions ?? []);
   const rootFileNames = $derived($treeStore.filter((node) => node.kind === 'file').map((node) => node.name));
@@ -69,6 +72,7 @@
 
   let aiEditing = $state(false);
   let aiEditId = $state<string | null>(null);
+  const showAiCreateForm = $derived(aiEditing && aiEditId === null);
   let aiPrompt = $state('');
   let aiRunImmediately = $state(false);
   let aiError = $state('');
@@ -84,6 +88,7 @@
   function resetForm() {
     editId = null;
     editing = false;
+    copyAfterId = null;
     target = '';
     name = '';
     lang = desktop ? 'shell' : 'js';
@@ -99,15 +104,30 @@
     status = '';
   }
 
+  async function scrollForm() {
+    await tick();
+    formEl?.scrollIntoView({ block: 'nearest' });
+  }
+
   function openCreate(prefillTarget = '') {
     resetForm();
     editing = true;
     target = prefillTarget;
+    void scrollForm();
+  }
+
+  function toggleCreate() {
+    if (editing && editId === null && copyAfterId === null) {
+      resetForm();
+      return;
+    }
+    openCreate();
   }
 
   function openEdit(s: AutomationScript) {
     editing = true;
     editId = s.id;
+    copyAfterId = null;
     target = s.target;
     name = s.name;
     lang = desktop ? s.lang : 'js';
@@ -121,6 +141,15 @@
     button = s.button === true;
     error = '';
     status = '';
+    void scrollForm();
+  }
+
+  function toggleEdit(s: AutomationScript) {
+    if (editing && editId === s.id) {
+      resetForm();
+      return;
+    }
+    openEdit(s);
   }
 
   function uniqueCopyName(source: string): string {
@@ -136,6 +165,7 @@
   async function openCopy(s: AutomationScript) {
     openEdit(s);
     editId = null;
+    copyAfterId = s.id;
     name = uniqueCopyName(s.name);
     await tick();
     formEl?.scrollIntoView({ block: 'nearest' });
@@ -239,8 +269,8 @@
     if (idx >= 0) list[idx] = draft;
     else list.push(draft);
     if (!(await persist({ ...$automationPrefs, scripts: list, enabled: true }))) return;
-    status = tr('settings.common.saved');
     resetForm();
+    status = tr('settings.common.saved');
   }
 
   async function onDelete(id: string) {
@@ -249,6 +279,7 @@
     const list = $automationPrefs.scripts.filter((s) => s.id !== id);
     if (!(await persist({ ...$automationPrefs, scripts: list }))) return;
     if (editId === id) resetForm();
+    else if (copyAfterId === id) copyAfterId = null;
     status = tr('settings.common.deleted');
   }
 
@@ -306,10 +337,24 @@
     aiError = '';
   }
 
+  async function scrollAiForm() {
+    await tick();
+    aiFormEl?.scrollIntoView({ block: 'nearest' });
+  }
+
   function openAiCreate() {
     resetAiForm();
     aiStatus = '';
     aiEditing = true;
+    void scrollAiForm();
+  }
+
+  function toggleAiCreate() {
+    if (aiEditing && aiEditId === null) {
+      resetAiForm();
+      return;
+    }
+    openAiCreate();
   }
 
   function openAiEdit(action: AutomationAiAction) {
@@ -319,6 +364,15 @@
     aiRunImmediately = action.runImmediately;
     aiError = '';
     aiStatus = '';
+    void scrollAiForm();
+  }
+
+  function toggleAiEdit(action: AutomationAiAction) {
+    if (aiEditing && aiEditId === action.id) {
+      resetAiForm();
+      return;
+    }
+    openAiEdit(action);
   }
 
   async function onAiSave() {
@@ -339,8 +393,8 @@
     if (idx >= 0) list[idx] = draft;
     else list.push(draft);
     if (!(await persist({ ...$automationPrefs, aiActions: list }, 'ai'))) return;
-    aiStatus = tr('settings.common.saved');
     resetAiForm();
+    aiStatus = tr('settings.common.saved');
   }
 
   async function onAiDelete(id: string) {
@@ -408,45 +462,7 @@
     </div>
 
     <div class="auto-body">
-      <div class="auto-toolbar">
-        <button class="btn btn-sm" type="button" onclick={() => openCreate()}>
-          <Plus size={14} />
-          {$t('settings.common.create')}
-        </button>
-      </div>
-
-      {#if scripts.length}
-        <ul class="auto-list">
-          {#each scripts as s (s.id)}
-            <li>
-              <div class="auto-item">
-                <div class="auto-item-text">
-                  <strong>{s.name}</strong>
-                  <span class="hint">
-                    {s.target || $t('settings.automation.root')} · {s.lang === 'shell' ? 'Shell' : 'JavaScript'}
-                    {#if s.button}{$t('settings.automation.buttonMark')}{/if}
-                  </span>
-                </div>
-                <div class="auto-item-actions">
-                  <button class="icon-btn" type="button" title={$t('settings.common.copy')} onclick={() => void openCopy(s)}>
-                    <Copy size={14} />
-                  </button>
-                  <button class="icon-btn" type="button" title={$t('settings.common.edit')} onclick={() => openEdit(s)}>
-                    <Pencil size={14} />
-                  </button>
-                  <button class="icon-btn danger" type="button" title={$t('settings.common.delete')} onclick={() => void onDelete(s.id)}>
-                    <Trash2 size={14} />
-                  </button>
-                </div>
-              </div>
-            </li>
-          {/each}
-        </ul>
-      {:else}
-        <p class="hint">{$t('settings.automation.empty')}</p>
-      {/if}
-
-      {#if editing}
+      {#snippet scriptForm()}
         <div class="auto-form" bind:this={formEl}>
           <label class="field">
             <span>{$t('settings.automation.target')}</span>
@@ -629,12 +645,76 @@
             <button class="btn btn-ghost" type="button" onclick={onCheck}>{$t('settings.common.check')}</button>
             <button class="btn" type="button" onclick={() => void onSave()}>{$t('settings.common.save')}</button>
           </div>
+          {#if error}
+            <p class="project-auto-error">{error}</p>
+          {/if}
         </div>
+      {/snippet}
+
+      <div class="auto-toolbar">
+        <button class="btn btn-sm" type="button" onclick={toggleCreate}>
+          <Plus size={14} />
+          {$t('settings.common.create')}
+        </button>
+      </div>
+
+      {#if scripts.length || showCreateForm}
+        <ul class="auto-list">
+          {#if showCreateForm}
+            <li class="auto-card draft">
+              {@render scriptForm()}
+            </li>
+          {/if}
+          {#each scripts as s (s.id)}
+            <li class="auto-card" class:open={editing && editId === s.id}>
+              <div class="auto-item">
+                <button
+                  class="auto-item-main"
+                  type="button"
+                  aria-expanded={editing && editId === s.id}
+                  onclick={() => toggleEdit(s)}
+                >
+                  <span class="chevron" class:open={editing && editId === s.id} aria-hidden="true">
+                    <ChevronRight size={14} />
+                  </span>
+                  <span class="auto-item-text">
+                    <strong>{s.name}</strong>
+                    <span class="hint">
+                      {s.target || $t('settings.automation.root')} · {s.lang === 'shell' ? 'Shell' : 'JavaScript'}
+                      {#if s.button}{$t('settings.automation.buttonMark')}{/if}
+                    </span>
+                  </span>
+                </button>
+                <div class="auto-item-actions">
+                  <button class="icon-btn" type="button" title={$t('settings.common.copy')} onclick={() => void openCopy(s)}>
+                    <Copy size={14} />
+                  </button>
+                  <button class="icon-btn" type="button" title={$t('settings.common.edit')} onclick={() => toggleEdit(s)}>
+                    <Pencil size={14} />
+                  </button>
+                  <button class="icon-btn danger" type="button" title={$t('settings.common.delete')} onclick={() => void onDelete(s.id)}>
+                    <Trash2 size={14} />
+                  </button>
+                </div>
+              </div>
+              {#if editing && editId === s.id}
+                {@render scriptForm()}
+              {/if}
+            </li>
+            {#if editing && editId === null && copyAfterId === s.id}
+              <li class="auto-card draft">
+                {@render scriptForm()}
+              </li>
+            {/if}
+          {/each}
+        </ul>
+      {:else}
+        <p class="hint">{$t('settings.automation.empty')}</p>
       {/if}
     </div>
   {/if}
 
-  {#if error}
+  {#if error && !editing}
     <p class="project-auto-error">{error}</p>
   {/if}
   {#if status}
@@ -645,42 +725,9 @@
 <section class="project-auto ai-section">
   <h3 class="project-auto-title">{$t('settings.automation.ai')}</h3>
   <p class="hint ai-intro">{$t('settings.automation.ai.intro')}</p>
-  <div class="auto-toolbar">
-    <button class="btn btn-sm" type="button" onclick={openAiCreate}>
-      <Plus size={14} />
-      {$t('settings.common.add')}
-    </button>
-  </div>
 
-  {#if aiActions.length}
-    <ul class="auto-list">
-      {#each aiActions as action (action.id)}
-        <li>
-          <div class="auto-item">
-            <div class="auto-item-text">
-              <strong>{aiActionText(action)}</strong>
-              {#if action.runImmediately}
-                <span class="hint">{$t('settings.automation.ai.runNow')}</span>
-              {/if}
-            </div>
-            <div class="auto-item-actions">
-              <button class="icon-btn" type="button" title={$t('settings.common.edit')} onclick={() => openAiEdit(action)}>
-                <Pencil size={14} />
-              </button>
-              <button class="icon-btn danger" type="button" title={$t('settings.common.delete')} onclick={() => void onAiDelete(action.id)}>
-                <Trash2 size={14} />
-              </button>
-            </div>
-          </div>
-        </li>
-      {/each}
-    </ul>
-  {:else}
-    <p class="hint">{$t('settings.automation.ai.empty')}</p>
-  {/if}
-
-  {#if aiEditing}
-    <div class="auto-form">
+  {#snippet aiForm()}
+    <div class="auto-form" bind:this={aiFormEl}>
       <label class="field">
         <span>{$t('settings.common.text')}</span>
         <input
@@ -705,10 +752,65 @@
         <button class="btn btn-ghost" type="button" onclick={resetAiForm}>{$t('settings.common.cancel')}</button>
         <button class="btn" type="button" onclick={() => void onAiSave()}>{$t('settings.common.save')}</button>
       </div>
+      {#if aiError}
+        <p class="project-auto-error">{aiError}</p>
+      {/if}
     </div>
+  {/snippet}
+
+  <div class="auto-toolbar">
+    <button class="btn btn-sm" type="button" onclick={toggleAiCreate}>
+      <Plus size={14} />
+      {$t('settings.common.add')}
+    </button>
+  </div>
+
+  {#if aiActions.length || showAiCreateForm}
+    <ul class="auto-list">
+      {#if showAiCreateForm}
+        <li class="auto-card draft">
+          {@render aiForm()}
+        </li>
+      {/if}
+      {#each aiActions as action (action.id)}
+        <li class="auto-card" class:open={aiEditing && aiEditId === action.id}>
+          <div class="auto-item">
+            <button
+              class="auto-item-main"
+              type="button"
+              aria-expanded={aiEditing && aiEditId === action.id}
+              onclick={() => toggleAiEdit(action)}
+            >
+              <span class="chevron" class:open={aiEditing && aiEditId === action.id} aria-hidden="true">
+                <ChevronRight size={14} />
+              </span>
+              <span class="auto-item-text">
+                <strong>{aiActionText(action)}</strong>
+                {#if action.runImmediately}
+                  <span class="hint">{$t('settings.automation.ai.runNow')}</span>
+                {/if}
+              </span>
+            </button>
+            <div class="auto-item-actions">
+              <button class="icon-btn" type="button" title={$t('settings.common.edit')} onclick={() => toggleAiEdit(action)}>
+                <Pencil size={14} />
+              </button>
+              <button class="icon-btn danger" type="button" title={$t('settings.common.delete')} onclick={() => void onAiDelete(action.id)}>
+                <Trash2 size={14} />
+              </button>
+            </div>
+          </div>
+          {#if aiEditing && aiEditId === action.id}
+            {@render aiForm()}
+          {/if}
+        </li>
+      {/each}
+    </ul>
+  {:else}
+    <p class="hint">{$t('settings.automation.ai.empty')}</p>
   {/if}
 
-  {#if aiError}
+  {#if aiError && !aiEditing}
     <p class="project-auto-error">{aiError}</p>
   {/if}
   {#if aiStatus}
@@ -791,14 +893,53 @@
     gap: 0.4rem;
   }
 
+  .auto-card {
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    overflow: hidden;
+  }
+
+  .auto-card:not(.open):hover > .auto-item {
+    background: var(--bg-hover);
+  }
+
   .auto-item {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 0.75rem;
     padding: 0.45rem 0.55rem;
-    border: 1px solid var(--border);
-    border-radius: 6px;
+  }
+
+  .auto-card.open > .auto-item {
+    background: var(--bg-hover);
+  }
+
+  .auto-item-main {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .chevron {
+    display: inline-flex;
+    flex-shrink: 0;
+    color: var(--fg-muted);
+    transition: transform 0.15s ease;
+  }
+
+  .chevron.open {
+    transform: rotate(90deg);
   }
 
   .auto-item-text {
@@ -811,6 +952,7 @@
   .auto-item-actions {
     display: flex;
     gap: 0.25rem;
+    flex-shrink: 0;
   }
 
   .icon-btn {
@@ -837,9 +979,12 @@
     flex-direction: column;
     gap: 0.75rem;
     padding: 0.75rem;
-    border: 1px solid var(--border);
-    border-radius: 8px;
+    border-top: 1px solid var(--border);
     background: var(--bg-elevated);
+  }
+
+  .auto-card.draft .auto-form {
+    border-top: none;
   }
 
   .field {
