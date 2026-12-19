@@ -20,6 +20,26 @@ export function isFinalAssistantMessage(m: ChatMessage): boolean {
   return m.role === 'assistant' && (!!m.final || hasDoneTag(m.content));
 }
 
+/** Last shell result in the turn is still `<status>running</status>`. */
+export function turnCommandStillRunning(turn: ChatMessage[]): boolean {
+  for (let i = turn.length - 1; i >= 0; i--) {
+    const message = turn[i];
+    if (message.role !== 'tool') continue;
+    if (message.toolName !== 'run_command' && message.toolName !== 'poll_command') continue;
+    return /<status>\s*running\s*<\/status>/i.test(message.content);
+  }
+  return false;
+}
+
+/**
+ * A `<done />` closes the turn, except when the loop stored it without `final`
+ * because the shell command is still running.
+ */
+function turnHasFinalReply(turn: ChatMessage[]): boolean {
+  if (turnCommandStillRunning(turn)) return false;
+  return turn.some(isFinalAssistantMessage);
+}
+
 export function isInternalToolMessage(m: ChatMessage): boolean {
   return m.role === 'tool' && !!m.toolName && INTERNAL_TOOL_NAMES.has(m.toolName);
 }
@@ -64,10 +84,9 @@ function peelTrailingInternal(turn: ChatMessage[]): {
 export function isRetryableUserTurn(messages: ChatMessage[], userMsgId: string): boolean {
   const idx = messages.findIndex((message) => message.id === userMsgId && message.role === 'user');
   if (idx < 0) return false;
-  for (let i = idx + 1; i < messages.length; i++) {
-    if (messages[i].role === 'user') return false;
-    if (isFinalAssistantMessage(messages[i])) return false;
-  }
+  const rest = messages.slice(idx + 1);
+  if (rest.some((message) => message.role === 'user')) return false;
+  if (!turnCommandStillRunning(rest) && rest.some(isFinalAssistantMessage)) return false;
   const last = messages.at(-1);
   // An error card already has its own retry. A finished turn is not retryable.
   if (last?.role === 'error') return false;
@@ -121,7 +140,7 @@ export function groupMessagesForDisplay(
 
     if (!turn.length) continue;
 
-    const hasFinal = turn.some(isFinalAssistantMessage);
+    const hasFinal = turnHasFinalReply(turn);
     const next = messages[i];
     const errorStop = next?.role === 'error';
     const isLastTurn = i >= messages.length;

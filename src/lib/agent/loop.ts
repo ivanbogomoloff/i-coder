@@ -47,7 +47,7 @@ import { agentStepLimitFor, MAX_SELF_CORRECTIONS, nudgeLimitFor } from './run-li
 import { buildReviewAnchorBlock, REVIEW_THREAD_SYSTEM_NOTE, reviewUserMessage } from '../git/review-context';
 import { agentRunNeedsWriteLock, defaultChatMode } from '../chat-mode';
 import { cancelTerminalApprovalsForSession } from '../terminal/approvals';
-import { peekPendingAgentCommand } from '../terminal/agent-run';
+import { cancelPendingAgentCommand, peekPendingAgentCommand } from '../terminal/agent-run';
 import { humanizeChatError, LlmHttpError } from '../llm/client';
 import { browserFetchFailureText, isBrowserFetchFailure, toLlmHttpError } from '../llm/http-error';
 import { cachedPrefixDiscount, setCachedPrefixTokens } from '../llm/cached-prefix';
@@ -118,6 +118,7 @@ import {
   actionPathLabel,
   executeXmlActions,
   formatStateSyncAck,
+  formatToolResponse,
   isWriteAction,
   parseStageEvents,
   parseXmlActions,
@@ -1248,6 +1249,51 @@ function peekRunningAgentCommand(fs: AnyWorkspaceFs): string {
   const root = workspaceRootPath(fs);
   if (!root) return '';
   return peekPendingAgentCommand(root);
+}
+
+const CANCELLED_COMMAND_STDERR = 'Command cancelled by the user.';
+
+function lastCommandResultStillRunning(sessionId: string): boolean {
+  const messages = readSessionMessages(sessionId);
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i];
+    if (message.role !== 'tool') continue;
+    if (message.toolName !== 'run_command' && message.toolName !== 'poll_command') continue;
+    return /<status>\s*running\s*<\/status>/i.test(message.content);
+  }
+  return false;
+}
+
+/**
+ * Stop left a command between polls. Cancel the PTY and close the chat card
+ * so the last result is no longer `<status>running</status>`.
+ */
+async function closeRunningAgentCommand(
+  sessionId: string,
+  fs: AnyWorkspaceFs,
+  agentTurnId: string,
+): Promise<void> {
+  if (!isDesktop()) return;
+  const root = workspaceRootPath(fs);
+  if (!root || !peekPendingAgentCommand(root)) return;
+  const closed = await cancelPendingAgentCommand(root);
+  if (!closed || !lastCommandResultStillRunning(sessionId)) return;
+  appendSessionMessage(sessionId, {
+    id: createId(),
+    role: 'tool',
+    content: formatToolResponse({
+      command: closed.command,
+      cwd: closed.cwd,
+      exitCode: 130,
+      stdout: '',
+      stderr: CANCELLED_COMMAND_STDERR,
+    }),
+    toolName: 'poll_command',
+    toolPath: closed.command,
+    toolCallId: createId(),
+    agentTurnId,
+    createdAt: Date.now(),
+  });
 }
 
 async function ensureEmbeddedBrowser(sessionId: string) {
@@ -2686,7 +2732,8 @@ async function runAgentLoop(opts: {
         if (repeated === 'warn') feedbackParts.push(ru ? LOOP_WARN_RU : LOOP_WARN_EN);
       } else {
         editStreak = null;
-        repetition = advanceRepetition(repetition, '');
+        // A rejected `<done />` while the same command is still running is not a new action.
+        if (!peekRunningAgentCommand(fs)) repetition = advanceRepetition(repetition, '');
       }
 
       if (opts.markPlanComplete) {
@@ -2904,6 +2951,9 @@ async function runAgentLoop(opts: {
     }
     appendRunError(sessionId, e, ru, model.provider);
   } finally {
+    if (opts.signal.aborted) {
+      await closeRunningAgentCommand(sessionId, fs, agentTurnId);
+    }
     if (wroteFiles) void refreshTreeAfterRun();
     if (draftingThisRun && planDraftSignal.get(sessionId) === opts.signal) {
       planDraftSignal.delete(sessionId);

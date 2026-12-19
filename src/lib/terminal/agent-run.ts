@@ -55,6 +55,7 @@ export function peekPendingAgentCommand(rootPath: string): string {
 function finishActiveRun(terminalId: string): void {
   const active = activeByTerminal.get(terminalId);
   if (!active) {
+    commandByTerminal.delete(terminalId);
     endTerminalRun(terminalId);
     return;
   }
@@ -62,6 +63,45 @@ function finishActiveRun(terminalId: string): void {
   activeByTerminal.delete(terminalId);
   commandByTerminal.delete(terminalId);
   endTerminalRun(terminalId);
+}
+
+function bindAbort(terminalId: string, runToken: string, signal?: AbortSignal): ActiveAgentRun {
+  const previous = activeByTerminal.get(terminalId);
+  if (previous) previous.signal?.removeEventListener('abort', previous.onAbort);
+  const onAbort = () => {
+    void cancelTerminalCommand(terminalId, runToken);
+  };
+  signal?.addEventListener('abort', onAbort);
+  const active = { terminalId, runToken, signal, onAbort };
+  activeByTerminal.set(terminalId, active);
+  return active;
+}
+
+async function cancelTerminalCommand(terminalId: string, runToken: string): Promise<void> {
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    await invoke('agent_cancel_command', { sessionId: terminalId, runToken });
+  } catch {
+    /* Stop still closes the chat card even if the PTY cancel call fails. */
+  }
+}
+
+/**
+ * Stop the command that is waiting for `<poll_command/>`.
+ * Clears the JS pending maps so a later run can attach its own abort signal.
+ */
+export async function cancelPendingAgentCommand(
+  rootPath: string,
+): Promise<{ command: string; cwd: string } | null> {
+  const terminalId = findAgentTerminalId(rootPath);
+  if (!terminalId) return null;
+  const command = commandByTerminal.get(terminalId) ?? '';
+  const active = activeByTerminal.get(terminalId);
+  if (!command && !active) return null;
+  await cancelTerminalCommand(terminalId, active?.runToken ?? '');
+  const cwd = cwdByTerminal.get(terminalId) ?? rootPath;
+  finishActiveRun(terminalId);
+  return { command: command || 'poll_command', cwd };
 }
 
 function rememberOutcome(terminalId: string, outcome: AgentRunOutcome): void {
@@ -80,10 +120,7 @@ export async function runAgentCommand(
   const { invoke } = await import('@tauri-apps/api/core');
   const runToken = crypto.randomUUID();
   beginTerminalRun(terminalId, chatSessionId);
-  const onAbort = () => {
-    void invoke('agent_cancel_command', { sessionId: terminalId, runToken }).catch(() => undefined);
-  };
-  signal?.addEventListener('abort', onAbort);
+  const active = bindAbort(terminalId, runToken, signal);
   try {
     const outcome = await invoke<AgentRunOutcome>('agent_run_command', {
       sessionId: terminalId,
@@ -93,13 +130,16 @@ export async function runAgentCommand(
     rememberOutcome(terminalId, outcome);
     if (outcome.stillRunning) {
       commandByTerminal.set(terminalId, command);
-      activeByTerminal.set(terminalId, { terminalId, runToken, signal, onAbort });
       return outcome;
     }
+    finishActiveRun(terminalId);
     return outcome;
+  } catch (error) {
+    finishActiveRun(terminalId);
+    throw error;
   } finally {
     if (!activeByTerminal.has(terminalId)) {
-      signal?.removeEventListener('abort', onAbort);
+      signal?.removeEventListener('abort', active.onAbort);
       endTerminalRun(terminalId);
     }
   }
@@ -115,35 +155,25 @@ export async function pollAgentCommand(
   const terminalId = await ensureAgentTerminal(cwd);
   if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
   const { invoke } = await import('@tauri-apps/api/core');
-  const active = activeByTerminal.get(terminalId);
-  const runToken = active?.runToken ?? crypto.randomUUID();
-  if (!active) beginTerminalRun(terminalId, chatSessionId);
-  const onAbort =
-    active?.onAbort ??
-    (() => {
-      void invoke('agent_cancel_command', { sessionId: terminalId, runToken }).catch(() => undefined);
-    });
-  if (!active) signal?.addEventListener('abort', onAbort);
+  const previous = activeByTerminal.get(terminalId);
+  const runToken = previous?.runToken ?? crypto.randomUUID();
+  if (!previous) beginTerminalRun(terminalId, chatSessionId);
+  const active = bindAbort(terminalId, runToken, signal);
   try {
     const outcome = await invoke<AgentRunOutcome>('agent_poll_command', {
       sessionId: terminalId,
       runToken,
     });
     rememberOutcome(terminalId, outcome);
-    if (outcome.stillRunning) {
-      if (!active) {
-        activeByTerminal.set(terminalId, { terminalId, runToken, signal, onAbort });
-      }
-      return outcome;
-    }
+    if (outcome.stillRunning) return outcome;
     finishActiveRun(terminalId);
     return outcome;
   } catch (error) {
     finishActiveRun(terminalId);
     throw error;
   } finally {
-    if (!activeByTerminal.has(terminalId) && !active) {
-      signal?.removeEventListener('abort', onAbort);
+    if (!activeByTerminal.has(terminalId)) {
+      signal?.removeEventListener('abort', active.onAbort);
       endTerminalRun(terminalId);
     }
   }

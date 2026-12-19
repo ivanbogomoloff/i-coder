@@ -60,6 +60,12 @@ vi.mock('../terminal/agent-run', async (importOriginal) => {
     ...actual,
     peekPendingAgentCommand: () => pendingAgent.command,
     pendingAgentCommand: async () => pendingAgent.command || 'poll_command',
+    cancelPendingAgentCommand: async () => {
+      const command = pendingAgent.command;
+      if (!command) return null;
+      pendingAgent.command = '';
+      return { command, cwd: '/proj' };
+    },
     agentTerminalCwd: async () => '/proj',
     pollAgentCommand: async () => {
       pendingAgent.polls += 1;
@@ -2794,6 +2800,36 @@ describe('running agent command wait', () => {
     expect(second).toContain('<poll_command/>');
   });
 
+  it('closes a still-running command card when stop happens between polls', async () => {
+    chatMode.set('terminal');
+    pendingAgent.command = 'cloud skills:install';
+    mockStreamText
+      .mockReturnValueOnce(
+        reply('<thought>Waiting.</thought>\nStill running, 60 seconds.\n<poll_command/>'),
+      )
+      .mockReturnValueOnce({
+        textStream: (async function* () {
+          yield '<thought>Still waiting.</thought>\n';
+          await new Promise(() => {});
+        })(),
+        response: Promise.resolve(null),
+        finishReason: Promise.resolve('stop'),
+      });
+
+    const runPromise = runAgent('install laravel', hooks);
+    await vi.waitFor(() => expect(mockStreamText).toHaveBeenCalledTimes(2));
+
+    stopSession(activeSessionId());
+    await runPromise;
+
+    const tools = get(messages).filter((message) => message.role === 'tool');
+    const last = tools.at(-1);
+    expect(last?.content).toContain('<exit_code>130</exit_code>');
+    expect(last?.content).toContain('Command cancelled by the user.');
+    expect(last?.content).not.toContain('<status>running</status>');
+    expect(pendingAgent.command).toBe('');
+  });
+
   it('stops a still-running poll loop even when elapsed seconds change', async () => {
     desktopEnv.on = true;
     chatMode.set('terminal');
@@ -2810,6 +2846,29 @@ describe('running agent command wait', () => {
     expect(mockStreamText.mock.calls.length).toBe(3);
     const stop = get(messages).find((msg) => msg.role === 'error' && msg.stepLimit);
     expect(stop?.content).toContain('looped');
+  });
+
+  it('stops a poll loop even when a rejected done sits between identical polls', async () => {
+    chatMode.set('terminal');
+    pendingAgent.command = 'cloud skills:install';
+    const m = customModel(12);
+    models.set([m]);
+    activeModelId.set(m.id);
+    let step = 0;
+    mockStreamText.mockImplementation(() => {
+      step += 1;
+      if (step % 2 === 1) {
+        return reply('<thought>Waiting.</thought>\nStill running.\n<poll_command/>');
+      }
+      return reply('<thought>Reporting.</thought>\nThe app is ready.\n<done />');
+    });
+
+    await runAgent('install laravel', hooks);
+
+    expect(mockStreamText).toHaveBeenCalledTimes(5);
+    const stop = get(messages).find((msg) => msg.role === 'error' && msg.stepLimit);
+    expect(stop?.content).toContain('looped');
+    expect(get(messages).filter((msg) => msg.role === 'assistant' && msg.final)).toHaveLength(0);
   });
 
   it('stops after the extra wait budget if the command is still running', async () => {

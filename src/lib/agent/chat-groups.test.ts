@@ -33,6 +33,34 @@ describe('isFinalAssistantMessage', () => {
 });
 
 describe('groupMessagesForDisplay', () => {
+  it('does not treat a rejected done tag as final while the command is still running', () => {
+    const messages = [
+      msg({ role: 'user', content: 'Install Laravel' }),
+      msg({
+        role: 'assistant',
+        content: '<run_command command="cloud skills:install"/>',
+      }),
+      msg({
+        role: 'tool',
+        toolName: 'poll_command',
+        content: '<tool_response>\n  <status>running</status>\n  <exit_code>0</exit_code>\n</tool_response>',
+      }),
+      msg({
+        role: 'assistant',
+        content: 'Готово, приложение создано.\n<done />',
+      }),
+    ];
+
+    const groups = groupMessagesForDisplay(messages);
+    expect(groups.map((g) => g.type)).toEqual(['single', 'answer']);
+    if (groups[1].type === 'answer') {
+      expect(groups[1].unfinished).toBe(true);
+    }
+    expect(
+      isRetryableUserTurn(messages.map((message, index) => ({ ...message, id: `m${index}` })), 'm0'),
+    ).toBe(true);
+  });
+
   it('keeps a stopped incomplete last turn as one activity card', () => {
     const messages = [
       msg({ role: 'user', content: 'Add about page' }),

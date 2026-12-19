@@ -10,7 +10,12 @@ vi.mock('@tauri-apps/api/core', () => ({
   invoke: (...args: unknown[]) => invoke(...args),
 }));
 
-import { peekPendingAgentCommand, runAgentCommand } from './agent-run';
+import {
+  cancelPendingAgentCommand,
+  peekPendingAgentCommand,
+  pollAgentCommand,
+  runAgentCommand,
+} from './agent-run';
 import { closeAllTerminals } from './sessions';
 
 describe('peekPendingAgentCommand', () => {
@@ -47,5 +52,45 @@ describe('peekPendingAgentCommand', () => {
 
     expect(peekPendingAgentCommand('/proj')).toBe('laravel new _tmpapp');
     expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it('cancels on the current run signal and clears the pending command', async () => {
+    const first = new AbortController();
+    await runAgentCommand('/proj', 'cloud skills:install', 'chat-1', first.signal);
+    first.abort();
+    await vi.waitFor(() =>
+      expect(invoke.mock.calls.some(([name]) => name === 'agent_cancel_command')).toBe(true),
+    );
+    const firstCancel = invoke.mock.calls.find(([name]) => name === 'agent_cancel_command');
+    const runToken = (firstCancel?.[1] as { runToken: string }).runToken;
+
+    invoke.mockImplementation(async (command: string) => {
+      if (command === 'agent_poll_command') {
+        return {
+          output: '',
+          stderr: 'running',
+          cwd: '/proj',
+          exitCode: 0,
+          timedOut: false,
+          truncated: false,
+          stillRunning: true,
+          elapsedSec: 90,
+        };
+      }
+      return undefined;
+    });
+    const second = new AbortController();
+    await pollAgentCommand('/proj', 'chat-2', second.signal);
+    second.abort();
+    await vi.waitFor(() => {
+      const cancels = invoke.mock.calls.filter(([name]) => name === 'agent_cancel_command');
+      expect(cancels).toHaveLength(2);
+      expect((cancels[1]?.[1] as { runToken: string }).runToken).toBe(runToken);
+    });
+    expect(peekPendingAgentCommand('/proj')).toBe('cloud skills:install');
+
+    const closed = await cancelPendingAgentCommand('/proj');
+    expect(closed).toEqual({ command: 'cloud skills:install', cwd: '/proj' });
+    expect(peekPendingAgentCommand('/proj')).toBe('');
   });
 });
