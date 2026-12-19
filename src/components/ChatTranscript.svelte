@@ -858,28 +858,6 @@
                     headerActionIcon
                     onHeaderAction={() => void copyReviewedCommand(command)}
                   />
-                {:else if DIR_REVEAL_ACTIONS.has(seg.name)}
-                  {@const listing = block.result?.content?.trim() ?? ''}
-                  <div class="explore-dir">
-                    <button
-                      class="file-action-row flat explore-dir-row"
-                      type="button"
-                      onclick={() => {
-                        if (seg.path && seg.path !== './') void revealTreePath(seg.path);
-                      }}
-                    >
-                      <span class="action-icon" title={$t('chat.activity.listDirectory')}>
-                        <Folder size={14} />
-                      </span>
-                      <span class="explore-dir-label">{$t('chat.activity.listDirectory')}</span>
-                      {#if seg.path}
-                        <span class="action-path plain">{seg.path}</span>
-                      {/if}
-                    </button>
-                    {#if listing}
-                      <pre class="explore-dir-list">{listing}</pre>
-                    {/if}
-                  </div>
                 {:else}
                   {@const sql = seg.name === 'db' ? dbQueryText(seg.attrs, seg.body) : ''}
                   {@const payload = otherActionText(seg, block.result)}
@@ -887,8 +865,13 @@
                     seg.name === 'fetch_page_text' && seg.path
                       ? $t('chat.activity.urlRequest', { url: seg.path })
                       : ''}
+                  {@const dirTitle = DIR_REVEAL_ACTIONS.has(seg.name)
+                    ? seg.path
+                      ? $t('chat.activity.listDirectoryTitle', { path: seg.path })
+                      : $t('chat.activity.listDirectory')
+                    : ''}
                   <ChatActivityBubble
-                    title={urlTitle || seg.path || actionTip(seg.name, seg.incomplete)}
+                    title={urlTitle || dirTitle || seg.path || actionTip(seg.name, seg.incomplete)}
                     titleHint={payload}
                     code={payload}
                     language={actionLang(seg)}
@@ -1651,33 +1634,6 @@
 
   .file-action-row.flat:hover {
     background: color-mix(in srgb, var(--fg) 8%, transparent);
-  }
-
-  .explore-dir {
-    margin: 0.15rem 0 0;
-  }
-
-  .explore-dir-row {
-    width: 100%;
-    border: 0;
-    background: transparent;
-    color: inherit;
-    font: inherit;
-    text-align: left;
-    cursor: pointer;
-  }
-
-  .explore-dir-label {
-    flex-shrink: 0;
-    color: var(--fg);
-  }
-
-  .explore-dir-list {
-    margin: 0.15rem 0 0.2rem 1.4rem;
-    white-space: pre-wrap;
-    word-break: break-word;
-    font: inherit;
-    color: var(--fg-muted);
   }
 
   .action-icon {
