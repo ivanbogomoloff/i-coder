@@ -2547,6 +2547,40 @@ describe('run interruptions stay in the chat', () => {
     );
   });
 
+  it('continues after a step-limit error without duplicating the user message', async () => {
+    chatMode.set('ask');
+    disk.files.set('a.txt', 'hello');
+    mockStreamText.mockImplementation(() => ({
+      textStream: asyncChunks(['<read_file path="a.txt"/>']),
+      response: Promise.resolve(null),
+      finishReason: Promise.resolve('stop'),
+    }));
+
+    await runAgent('проверь файл', hooks);
+
+    const stopped = get(messages);
+    const errorId = stopped.find((m) => m.role === 'error' && m.stepLimit)?.id;
+    expect(errorId).toBeTruthy();
+    const readsBefore = stopped.filter((m) => m.role === 'tool' && m.toolName === 'read_file').length;
+    expect(readsBefore).toBeGreaterThan(0);
+
+    mockStreamText.mockReset();
+    mockStreamText.mockReturnValueOnce({
+      textStream: asyncChunks(['<thought>Готово.</thought>\nФайл на месте.\n<done />']),
+      response: Promise.resolve(null),
+      finishReason: Promise.resolve('stop'),
+    });
+
+    await retryAfterError(errorId!, hooks);
+
+    expect(hooks.onError).not.toHaveBeenCalled();
+    const msgs = get(messages);
+    expect(msgs.some((m) => m.role === 'error')).toBe(false);
+    expect(msgs.filter((m) => m.role === 'user')).toHaveLength(1);
+    expect(msgs.filter((m) => m.role === 'tool' && m.toolName === 'read_file')).toHaveLength(readsBefore);
+    expect(msgs.some((m) => m.role === 'assistant' && m.content.includes('Файл на месте.'))).toBe(true);
+  });
+
   it('retries the last user message after stop without duplicating it', async () => {
     mockStreamText.mockReturnValueOnce({
       textStream: (async function* () {

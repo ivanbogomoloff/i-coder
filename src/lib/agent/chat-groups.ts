@@ -33,6 +33,33 @@ function turnHasActivity(turn: ChatMessage[]): boolean {
   return false;
 }
 
+/** Actions, tool results, or a thought/text reply that should stay on screen. */
+function turnHasVisibleSteps(turn: ChatMessage[]): boolean {
+  if (turnHasActivity(turn)) return true;
+  for (const message of turn) {
+    if (message.role !== 'assistant') continue;
+    if (
+      parseDisplaySegments(message.content).some(
+        (segment) =>
+          (segment.kind === 'thought' || segment.kind === 'text') && segment.body.trim(),
+      )
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Trailing loop feedback after a finished reply stays outside the answer card. */
+function peelTrailingInternal(turn: ChatMessage[]): {
+  kept: ChatMessage[];
+  trailing: ChatMessage[];
+} {
+  let end = turn.length;
+  while (end > 0 && isInternalToolMessage(turn[end - 1])) end--;
+  return { kept: turn.slice(0, end), trailing: turn.slice(end) };
+}
+
 /** Last user message whose turn has no final (`<done />`) assistant reply. */
 export function isRetryableUserTurn(messages: ChatMessage[], userMsgId: string): boolean {
   const idx = messages.findIndex((message) => message.id === userMsgId && message.role === 'user');
@@ -51,8 +78,8 @@ export function isRetryableUserTurn(messages: ChatMessage[], userMsgId: string):
  * Group chat history for UI: when a user→assistant/tool turn contains a
  * final (<done />) assistant reply, collapse that turn into one answer card.
  * A following error, or a stopped last turn, keeps the unfinished activity
- * as one card. Internal tool feedback (nudges, plan corrections) stays as
- * separate singles.
+ * as one card, including internal tool feedback in the middle of that turn.
+ * After a finished reply, trailing nudges stay as separate singles.
  *
  * @param streamIsFinal — when true and the last turn has no done yet, treat
  *   trailing assistant/tool steps as part of the streaming final answer card.
@@ -79,12 +106,11 @@ export function groupMessagesForDisplay(
       continue;
     }
 
-    // Collect a turn of assistant + non-internal tool messages.
+    // Collect a turn of assistant + tool messages, including internal feedback.
     const turn: ChatMessage[] = [];
     while (i < messages.length) {
       const cur = messages[i];
       if (cur.role === 'user' || cur.role === 'error' || cur.role === 'system') break;
-      if (isInternalToolMessage(cur)) break;
       if (cur.role === 'assistant' || cur.role === 'tool') {
         turn.push(cur);
         i++;
@@ -101,16 +127,20 @@ export function groupMessagesForDisplay(
     const isLastTurn = i >= messages.length;
     const attachStream = streamIsFinal && isLastTurn && !hasFinal;
 
-    const stoppedLastTurn = isLastTurn && !hasFinal && turnHasActivity(turn);
-    if (!hasFinal && errorStop && turnHasActivity(turn)) {
+    const unfinishedStop = !hasFinal && turnHasVisibleSteps(turn);
+    if (unfinishedStop && errorStop) {
       groups.push({ type: 'answer', messages: turn, unfinished: true });
     } else if (hasFinal || attachStream) {
+      const { kept, trailing } = peelTrailingInternal(turn);
       groups.push({
         type: 'answer',
-        messages: turn,
+        messages: kept.length ? kept : turn,
         ...(attachStream ? { streamAttached: true } : {}),
       });
-    } else if (stoppedLastTurn) {
+      for (const msg of trailing) {
+        groups.push({ type: 'single', message: msg });
+      }
+    } else if (unfinishedStop && isLastTurn) {
       groups.push({ type: 'answer', messages: turn, unfinished: true });
     } else {
       for (const msg of turn) {

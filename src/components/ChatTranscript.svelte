@@ -531,8 +531,21 @@
     return out;
   }
 
+  /** Tool singles already shown under the preceding assistant fallback. */
+  function toolCoveredByAssistantFallback(groupIndex: number): boolean {
+    for (let i = groupIndex - 1; i >= 0; i--) {
+      const group = displayGroups[i];
+      if (group.type !== 'single') return false;
+      if (group.message.role === 'tool') continue;
+      return group.message.role === 'assistant';
+    }
+    return false;
+  }
+
+  const errorEndedTurn = $derived(messages.at(-1)?.role === 'error');
+
   const liveTurnMessages = $derived.by(() => {
-    if (!busy) return [] as ChatMsg[];
+    if (!busy || errorEndedTurn) return [] as ChatMsg[];
     const msgs = messages;
     let start = 0;
     for (let i = msgs.length - 1; i >= 0; i--) {
@@ -802,8 +815,10 @@
           : []}
         {@const activityKey = g.messages.map((m) => m.id).join(',')}
         {@const planThoughts = g.messages.some((m) => m.planReply) ? thoughtBodies(items) : []}
+        {@const stepThoughts = g.unfinished ? thoughtBodies(items) : planThoughts}
+        {@const hideLiveUnfinished = !!g.unfinished && busy && !errorEndedTurn}
         {@const showActivityToggle =
-          (groups.length > 0 || planThoughts.length > 0) && !attachStream && !(g.unfinished && busy)}
+          (groups.length > 0 || stepThoughts.length > 0) && !attachStream && !hideLiveUnfinished}
         {@const activityDefault = !!g.unfinished || (gi === lastAnswerGroupIndex && !busy)}
         {@const activityOpen = activitySectionOpen(activityKey, activityDefault)}
         {@const planMsg = [...g.messages]
@@ -852,7 +867,7 @@
                 activityKey,
                 !!g.unfinished || (gi === lastAnswerGroupIndex && !busy),
                 !!g.unfinished,
-                planThoughts,
+                stepThoughts,
               )}
             {/if}
             {#each textItems as item (item.key)}
@@ -924,7 +939,11 @@
           {@const timeLabel = formatMsgTime(m.createdAt)}
           {@const needsLogin = m.errorAction === 'login'}
           {@const needsPay = m.errorAction === 'pay'}
-          {@const canRetry = !needsLogin && (isProviderHttpErrorStatus(m.errorStatus) || !!m.errorRetryable)}
+          {@const canContinue = !!m.stepLimit}
+          {@const canRetry =
+            !needsLogin &&
+            !canContinue &&
+            (isProviderHttpErrorStatus(m.errorStatus) || !!m.errorRetryable)}
           {#if needsLogin}
             <ChatPaywallMessage
               content={m.content}
@@ -961,7 +980,7 @@
                   </button>
                 </div>
               {/if}
-              {#if canRetry}
+              {#if canContinue || canRetry}
                 <div class="error-actions">
                   <button
                     class="btn btn-sm"
@@ -969,7 +988,7 @@
                     disabled={busy || stopCooldown}
                     onclick={() => void retryError(m.id)}
                   >
-                    {$t('chat.error.retry')}
+                    {$t(canContinue ? 'chat.error.continue' : 'chat.error.retry')}
                   </button>
                 </div>
               {/if}
@@ -996,14 +1015,14 @@
             buildAnswerDisplayItems(messageWithFollowingTools(m), () => segs),
           )}
           {@const timeLabel = formatMsgTime(m.createdAt)}
-          {@const soloThoughts = m.planReply
-            ? segs.flatMap((seg) => (seg.kind === 'thought' && seg.body.trim() ? [seg.body.trim()] : []))
-            : []}
+          {@const soloThoughts = segs.flatMap((seg) =>
+            seg.kind === 'thought' && seg.body.trim() ? [seg.body.trim()] : [],
+          )}
           {@const showActivityToggle =
             (groups.length > 0 || soloThoughts.length > 0) && !liveTurnIds.has(m.id)}
-          {@const activityDefault = !!m.planReply && (soloThoughts.length > 0 || groups.length > 0)}
+          {@const activityDefault = soloThoughts.length > 0 || groups.length > 0}
           {@const activityOpen = activitySectionOpen(m.id, activityDefault)}
-          {#if texts.length || (m.planReply && (soloThoughts.length > 0 || groups.length > 0))}
+          {#if texts.length || soloThoughts.length > 0 || groups.length > 0}
             <div class="msg assistant" class:has-activity-toggle={showActivityToggle}>
               {#if showActivityToggle}
                 <button
@@ -1056,6 +1075,22 @@
                   </button>
                 </div>
               {/if}
+            </div>
+          {/if}
+        {:else if m.role === 'tool' && !liveTurnIds.has(m.id) && !toolCoveredByAssistantFallback(gi)}
+          {@const toolGroups = buildActivityGroups(
+            buildAnswerDisplayItems([m], () => []),
+          )}
+          {#if toolGroups.length}
+            <div class="msg assistant">
+              <div class="role">{$t('chat.role.steps')}</div>
+              {@render activityGroupList(
+                toolGroups,
+                m.agentTurnId ?? '',
+                m.id,
+                true,
+                true,
+              )}
             </div>
           {/if}
         {:else if m.role === 'user'}

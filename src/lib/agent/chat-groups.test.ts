@@ -240,14 +240,92 @@ describe('groupMessagesForDisplay', () => {
     }
   });
 
-  it('leaves a thought-only turn split when the step limit stops the run', () => {
+  it('keeps a thought-only turn before a step-limit error as one activity card', () => {
     const messages = [
       msg({ role: 'user', content: 'task' }),
       msg({ role: 'assistant', content: '<thought>Ещё думаю.</thought>' }),
       msg({ role: 'error', content: 'стоп', stepLimit: true }),
     ];
     const groups = groupMessagesForDisplay(messages);
-    expect(groups.map((g) => g.type)).toEqual(['single', 'single', 'single']);
+    expect(groups.map((g) => g.type)).toEqual(['single', 'answer', 'single']);
+    if (groups[1].type === 'answer') {
+      expect(groups[1].unfinished).toBe(true);
+      expect(groups[1].messages.map((m) => m.role)).toEqual(['assistant']);
+    }
+  });
+
+  it('keeps one unfinished card when recovery feedback sits before a step-limit error', () => {
+    const messages = [
+      msg({ role: 'user', content: 'Install Laravel' }),
+      msg({
+        role: 'assistant',
+        content: '<thought>Run installer.</thought>\n<run_command command="php -v"/>',
+      }),
+      msg({ role: 'tool', toolName: 'run_command', content: 'PHP 8.4' }),
+      msg({
+        role: 'tool',
+        toolName: 'write_fail_recovery',
+        content: 'Fix the failed write, then continue.',
+      }),
+      msg({
+        role: 'assistant',
+        content: '<thought>Check again.</thought>\n<run_command command="composer -V"/>',
+      }),
+      msg({ role: 'tool', toolName: 'run_command', content: 'Composer 2' }),
+      msg({
+        role: 'error',
+        content: '😕 Step limit reached (12 of 12); the reply was not finished.',
+        stepLimit: true,
+      }),
+    ];
+
+    const groups = groupMessagesForDisplay(messages);
+    expect(groups.map((g) => g.type)).toEqual(['single', 'answer', 'single']);
+    if (groups[1].type === 'answer') {
+      expect(groups[1].unfinished).toBe(true);
+      expect(groups[1].messages.map((m) => m.toolName ?? m.role)).toEqual([
+        'assistant',
+        'run_command',
+        'write_fail_recovery',
+        'assistant',
+        'run_command',
+      ]);
+    }
+  });
+
+  it('keeps one unfinished card when a nudge sits inside a turn that ends with an error', () => {
+    const messages = [
+      msg({ role: 'user', content: 'task' }),
+      msg({
+        role: 'assistant',
+        content: '<thought>Read.</thought>\n<read_file path="a.ts"/>',
+      }),
+      msg({ role: 'tool', toolName: 'read_file', content: 'RESULT' }),
+      msg({ role: 'tool', toolName: 'nudge', content: 'Continue with <done />' }),
+      msg({
+        role: 'assistant',
+        content: '<thought>Run.</thought>\n<run_command command="ls"/>',
+      }),
+      msg({ role: 'tool', toolName: 'run_command', content: 'RESULT' }),
+      msg({
+        role: 'error',
+        content: 'Не удалось отправить запрос.',
+        errorRetryable: true,
+      }),
+    ];
+
+    const groups = groupMessagesForDisplay(messages);
+    expect(groups.map((g) => g.type)).toEqual(['single', 'answer', 'single']);
+    if (groups[1].type === 'answer') {
+      expect(groups[1].unfinished).toBe(true);
+      expect(groups[1].messages.map((m) => m.toolName ?? m.role)).toEqual([
+        'assistant',
+        'read_file',
+        'nudge',
+        'assistant',
+        'run_command',
+      ]);
+    }
   });
 
   it('keeps the unfinished turn before a network error as one activity card', () => {
