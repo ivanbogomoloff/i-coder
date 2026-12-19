@@ -5,6 +5,7 @@ mod db;
 mod fetch_page_text;
 mod git;
 mod http;
+mod local_kv;
 mod lsp;
 mod mcp;
 mod navigation;
@@ -287,6 +288,7 @@ pub fn run() {
         .plugin(navigation_guard())
         .plugin(tauri_plugin_deep_link::init())
         .manage(http::HttpState::new())
+        .manage(local_kv::LocalKvState::new())
         .manage(lsp::LspState::default())
         .manage(mcp::McpState::default())
         .manage(terminal::TerminalState::default())
@@ -296,6 +298,7 @@ pub fn run() {
             install_edit_menu(app)?;
             open_main_window(app)?;
             http::init(app.handle())?;
+            local_kv::init(app.handle())?;
             lsp::init(app.handle())?;
             Ok(())
         })
@@ -307,6 +310,12 @@ pub fn run() {
             open_project_in_new_window,
             auth_callback::listen_desktop_auth,
             http::http_loopback,
+            local_kv::local_kv_get,
+            local_kv::local_kv_set,
+            local_kv::local_kv_delete,
+            local_kv::local_kv_keys,
+            local_kv::local_kv_dump,
+            local_kv::local_kv_clear,
             git::git_available,
             git::git_log,
             git::git_log_line,

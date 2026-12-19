@@ -36,6 +36,11 @@ export type HttpClientSession = {
   line: number | null;
 };
 
+/** Chat tab bound to one inline automation script. Mode is agent or ask. */
+export type AutomationScriptSession = {
+  formKey: string;
+};
+
 /** Chat tab bound to one saved database connection. Mode stays agent. */
 export type DbClientSession = {
   connectionId: string;
@@ -72,6 +77,8 @@ export type ChatSession = {
   httpClient?: HttpClientSession;
   /** Database tab: locked agent mode and the database system prompt. */
   dbClient?: DbClientSession;
+  /** Automation-script tab: Agent (code) or Ask, edits the open inline form. */
+  automationScript?: AutomationScriptSession;
   /**
    * Git compare review thread. In memory only: not a right-panel tab and not saved.
    * `line` is 1-based on `side` of the diff.
@@ -139,6 +146,8 @@ export type OpenChatRequest = {
   httpClient?: HttpClientSession;
   /** Database tab opened from the database module. */
   dbClient?: DbClientSession;
+  /** Automation-script tab opened from the inline script field. */
+  automationScript?: AutomationScriptSession;
   /** Send the prompt immediately instead of leaving it in the composer draft. */
   send?: boolean;
   /** Mentions attached to an immediate send (e.g. conflict badge). */
@@ -157,6 +166,7 @@ export function requestOpenChat(
     mentions?: ChatMention[];
     httpClient?: HttpClientSession;
     dbClient?: DbClientSession;
+    automationScript?: AutomationScriptSession;
   },
 ): void {
   const text = typeof prompt === 'string' ? prompt : prompt == null ? '' : String(prompt);
@@ -169,6 +179,7 @@ export function requestOpenChat(
     ...(opts?.explainDiff ? { explainDiff: true } : {}),
     ...(opts?.httpClient ? { httpClient: opts.httpClient } : {}),
     ...(opts?.dbClient ? { dbClient: opts.dbClient } : {}),
+    ...(opts?.automationScript ? { automationScript: opts.automationScript } : {}),
     ...(opts?.send ? { send: true } : {}),
     ...(opts?.mentions?.length ? { mentions: opts.mentions } : {}),
   });
@@ -493,6 +504,7 @@ export type ArchivedChatOpen = {
   explainDiff?: boolean;
   httpClient?: HttpClientSession;
   dbClient?: DbClientSession;
+  automationScript?: AutomationScriptSession;
   tokenUsage?: SessionTokenUsage;
 };
 
@@ -502,6 +514,7 @@ export function openArchivedChatSession(snapshot: ArchivedChatOpen): string {
   const n = sessions.reduce((max, session) => Math.max(max, session.n), 0) + 1;
   const httpClient = snapshot.httpClient ? { ...snapshot.httpClient } : undefined;
   const dbClient = snapshot.dbClient ? { ...snapshot.dbClient } : undefined;
+  const automationScript = normalizeAutomationScript(snapshot.automationScript);
   const session: ChatSession = {
     id: createId(),
     n,
@@ -514,7 +527,11 @@ export function openArchivedChatSession(snapshot: ArchivedChatOpen): string {
       ? 'agent'
       : snapshot.explainDiff
         ? 'ask'
-        : normalizeChatMode(snapshot.mode, get(chatMode)),
+        : automationScript
+          ? snapshot.mode === 'ask'
+            ? 'ask'
+            : 'agent'
+          : normalizeChatMode(snapshot.mode, get(chatMode)),
     request: cloneRequest(snapshot.request),
     title: snapshot.title.trim(),
     fileProtocol: snapshot.fileProtocol === 'line-patches' ? 'line-patches' : 'search-replace',
@@ -523,6 +540,7 @@ export function openArchivedChatSession(snapshot: ArchivedChatOpen): string {
     ...(snapshot.explainDiff ? { explainDiff: true } : {}),
     ...(httpClient ? { httpClient } : {}),
     ...(dbClient ? { dbClient } : {}),
+    ...(automationScript ? { automationScript } : {}),
     ...(snapshot.tokenUsage ? { tokenUsage: { ...snapshot.tokenUsage } } : {}),
   };
   adopt({ version: 2, activeId: session.id, sessions: [...sessions, session] });
@@ -672,7 +690,7 @@ export function normalizeProjectChat(
 
 /** Old desktop «Агент» becomes the mixed agent. HTTP and database chats stay on the code agent. */
 function migrateStoredAgentSession(session: ChatSession): ChatSession {
-  if (session.httpClient || session.dbClient) return session;
+  if (session.httpClient || session.dbClient || session.automationScript) return session;
   if (session.mode !== 'agent') return session;
   return { ...session, mode: 'general' };
 }
@@ -707,6 +725,7 @@ function normalizeSession(raw: unknown, mode: ChatMode, request: ModelRequestSet
   const explainDiff = session.explainDiff === true;
   const httpClient = normalizeHttpClient(session.httpClient);
   const dbClient = normalizeDbClient(session.dbClient);
+  const automationScript = normalizeAutomationScript(session.automationScript);
   const fileProtocol: FileEditMode = session.fileProtocol === 'line-patches' ? 'line-patches' : 'search-replace';
   const pinnedSkillIds = normalizePinnedSkillIds(session.pinnedSkillIds);
   const tokenUsage = normalizeSessionTokenUsage(session.tokenUsage);
@@ -717,7 +736,15 @@ function normalizeSession(raw: unknown, mode: ChatMode, request: ModelRequestSet
     plan,
     draftText,
     modelId,
-    mode: httpClient || dbClient ? 'agent' : explainDiff ? 'ask' : sessionMode,
+    mode: httpClient || dbClient
+      ? 'agent'
+      : explainDiff
+        ? 'ask'
+        : automationScript
+          ? sessionMode === 'ask'
+            ? 'ask'
+            : 'agent'
+          : sessionMode,
     request: sessionRequest,
     title,
     fileProtocol,
@@ -727,6 +754,7 @@ function normalizeSession(raw: unknown, mode: ChatMode, request: ModelRequestSet
     ...(explainDiff ? { explainDiff: true } : {}),
     ...(httpClient ? { httpClient } : {}),
     ...(dbClient ? { dbClient } : {}),
+    ...(automationScript ? { automationScript } : {}),
     ...(tokenUsage ? { tokenUsage } : {}),
   };
 }
@@ -817,6 +845,13 @@ function normalizeDbClient(raw: unknown): DbClientSession | null {
   const database = typeof rec.database === 'string' ? rec.database : '';
   const table = typeof rec.table === 'string' && rec.table.trim() ? rec.table.trim() : null;
   return { connectionId, name, engine, database, table };
+}
+
+function normalizeAutomationScript(raw: unknown): AutomationScriptSession | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const formKey = (raw as { formKey?: unknown }).formKey;
+  if (typeof formKey !== 'string' || !formKey.trim()) return null;
+  return { formKey: formKey.trim() };
 }
 
 function normalizeHttpClient(raw: unknown): HttpClientSession | null {
@@ -916,6 +951,43 @@ export function readSessionDbClient(sessionId: string): DbClientSession | null {
   return sessionById(sessionId)?.dbClient ?? null;
 }
 
+export function readSessionAutomationScript(sessionId: string): AutomationScriptSession | null {
+  return sessionById(sessionId)?.automationScript ?? null;
+}
+
+export function findAutomationScriptSession(formKey: string): string | null {
+  const key = formKey.trim();
+  if (!key) return null;
+  return get(chatSessions).find((session) => session.automationScript?.formKey === key)?.id ?? null;
+}
+
+export function writeSessionAutomationScript(sessionId: string, automationScript: AutomationScriptSession) {
+  const session = sessionById(sessionId);
+  if (!session) return;
+  const formKey = automationScript.formKey.trim();
+  if (!formKey) return;
+  if (session.automationScript?.formKey === formKey) return;
+  chatSessions.update((sessions) =>
+    sessions.map((item) => (item.id === sessionId ? { ...item, automationScript: { formKey } } : item)),
+  );
+  touch();
+}
+
+export function rebindAutomationScriptFormKey(from: string, to: string) {
+  const prev = from.trim();
+  const next = to.trim();
+  if (!prev || !next || prev === next) return;
+  let changed = false;
+  chatSessions.update((sessions) =>
+    sessions.map((item) => {
+      if (item.automationScript?.formKey !== prev) return item;
+      changed = true;
+      return { ...item, automationScript: { formKey: next } };
+    }),
+  );
+  if (changed) touch();
+}
+
 export function writeSessionHttpClient(sessionId: string, httpClient: HttpClientSession) {
   const session = sessionById(sessionId);
   if (!session) return;
@@ -976,7 +1048,9 @@ export function writeSessionMode(sessionId: string, mode: ChatMode) {
       ? 'agent'
       : session.explainDiff && mode !== 'ask'
         ? 'ask'
-        : mode;
+        : session.automationScript && mode !== 'agent' && mode !== 'ask'
+          ? 'agent'
+          : mode;
   if (session.mode !== nextMode) {
     chatSessions.update((sessions) =>
       sessions.map((item) => (item.id === sessionId ? { ...item, mode: nextMode } : item)),

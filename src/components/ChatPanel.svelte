@@ -48,6 +48,8 @@
     sessionRuns,
     sessionTitle,
     switchChatSession,
+    findAutomationScriptSession,
+    writeSessionAutomationScript,
     writeSessionConflictResolve,
     writeSessionDbClient,
     writeSessionExplainDiff,
@@ -838,6 +840,9 @@
   const dbClientSession = $derived(
     $chatSessions.find((s) => s.id === $activeChatSessionId)?.dbClient ?? null,
   );
+  const automationScriptSession = $derived(
+    $chatSessions.find((s) => s.id === $activeChatSessionId)?.automationScript ?? null,
+  );
   const pinnedSkillIds = $derived(
     $chatSessions.find((s) => s.id === $activeChatSessionId)?.pinnedSkillIds ?? [],
   );
@@ -1073,6 +1078,16 @@
     const current = activeSessionId();
     rememberSessionDraft(current, chatInput?.getPayload().text ?? '');
     snapshotScroll();
+    if (req.automationScript?.formKey) {
+      const existing = findAutomationScriptSession(req.automationScript.formKey);
+      if (existing) {
+        switchChatSession(existing);
+        ui.update((u) => (u.rightVisible ? u : { ...u, rightVisible: true }));
+        chatInput?.setDraft(sessionDraft(existing));
+        chatInput?.focus();
+        return;
+      }
+    }
     const next = createChatSession();
     if (req.title) writeSessionTitle(next, req.title);
     if (req.conflictResolve) {
@@ -1090,6 +1105,10 @@
     }
     if (req.dbClient) {
       writeSessionDbClient(next, req.dbClient);
+      writeSessionMode(next, 'agent');
+    }
+    if (req.automationScript) {
+      writeSessionAutomationScript(next, req.automationScript);
       writeSessionMode(next, 'agent');
     }
     switchChatSession(next);
@@ -1250,6 +1269,7 @@
 
   async function setMode(next: ChatMode) {
     if (httpClientSession || dbClientSession || explainDiffSession) return;
+    if (automationScriptSession && next !== 'agent' && next !== 'ask') return;
     if (next === $chatMode) {
       if (next === 'plan' && $planState) focusExistingPlanTab();
       return;
@@ -1277,18 +1297,25 @@
     }
   }
 
-  const MODE_OPTIONS: { id: ChatMode; label: string }[] = $derived([
-    ...(isDesktop() ? [{ id: 'general' as const, label: $t('chat.mode.agent') }] : []),
-    { id: 'agent', label: isDesktop() ? $t('chat.mode.agentCode') : $t('chat.mode.agent') },
-    ...(isDesktop()
+  const MODE_OPTIONS: { id: ChatMode; label: string }[] = $derived(
+    automationScriptSession
       ? [
-          { id: 'terminal' as const, label: $t('chat.mode.agentTerminal') },
-          { id: 'browser' as const, label: $t('chat.mode.agentBrowser') },
+          { id: 'agent', label: isDesktop() ? $t('chat.mode.agentCode') : $t('chat.mode.agent') },
+          { id: 'ask', label: $t('chat.mode.ask') },
         ]
-      : []),
-    { id: 'plan', label: $t('chat.mode.plan') },
-    { id: 'ask', label: $t('chat.mode.ask') },
-  ]);
+      : [
+          ...(isDesktop() ? [{ id: 'general' as const, label: $t('chat.mode.agent') }] : []),
+          { id: 'agent', label: isDesktop() ? $t('chat.mode.agentCode') : $t('chat.mode.agent') },
+          ...(isDesktop()
+            ? [
+                { id: 'terminal' as const, label: $t('chat.mode.agentTerminal') },
+                { id: 'browser' as const, label: $t('chat.mode.agentBrowser') },
+              ]
+            : []),
+          { id: 'plan', label: $t('chat.mode.plan') },
+          { id: 'ask', label: $t('chat.mode.ask') },
+        ],
+  );
 
   function selectMode(id: string) {
     if (

@@ -6,7 +6,7 @@ import type { FileProtocol } from './types';
 export type { ApplyEditResult, FileOperation, FileProtocol, FileTagOutcome, ParsedEditFile, ParsedFileAction, PromptScope } from './types';
 export { searchReplaceProtocol } from './search-replace';
 export { linePatchesProtocol, linePatchExtraEditMessage, replaceFileLineRange } from './line-patches';
-export { applySearchReplace, editFileEmptyHunksMessage } from './search-replace';
+export { applySearchReplace, editFileEmptyHunksMessage, parseSearchReplaceHunks } from './search-replace';
 
 export function fileProtocolByMode(mode: FileEditMode | null | undefined): FileProtocol {
   return mode === 'line-patches' ? linePatchesProtocol : searchReplaceProtocol;

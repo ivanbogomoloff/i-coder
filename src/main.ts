@@ -1,8 +1,8 @@
 import '@icoder/product-entry'
 import { mount } from 'svelte'
 import './app.css'
-import App from './App.svelte'
 import { isDesktop } from './lib/platform/detect'
+import { hydrateDesktopLocalStore } from './lib/platform/local-store'
 
 function keepsNativeContextMenu(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false
@@ -21,8 +21,20 @@ if (isDesktop()) {
   })
 }
 
-const app = mount(App, {
-  target: document.getElementById('app')!,
-})
+async function boot() {
+  if (isDesktop()) {
+    try {
+      await hydrateDesktopLocalStore()
+    } catch (error) {
+      console.error('Failed to load desktop local storage', error)
+    }
+  }
+  const { default: App } = await import('./App.svelte')
+  return mount(App, {
+    target: document.getElementById('app')!,
+  })
+}
+
+const app = boot()
 
 export default app

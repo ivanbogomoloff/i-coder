@@ -2,6 +2,7 @@ import { tr } from '../i18n';
 import { desktopAuthStateFromLocation } from './api';
 import { httpFetch } from '../platform/http';
 import { isDesktop } from '../platform/detect';
+import { storageGet, storageRemove, storageSet } from '../platform/local-store';
 import { markHadSession, refreshAuth } from '../stores/auth';
 import { apiBase } from '../types';
 
@@ -34,7 +35,7 @@ export async function openDesktopLogin(): Promise<void> {
   await listenerReady;
   const state = randomState();
   pendingState = state;
-  localStorage.setItem(pendingKey, state);
+  storageSet(pendingKey, state);
   const url = new URL(`${apiBase()}/desktop-auth`);
   url.searchParams.set('state', state);
   try {
@@ -91,12 +92,12 @@ async function acceptDesktopAuthUrl(raw: string): Promise<void> {
 }
 
 async function finishDesktopAuth(code: string, state: string): Promise<void> {
-  const expected = pendingState ?? localStorage.getItem(pendingKey);
+  const expected = pendingState ?? storageGet(pendingKey);
   if (!expected || state !== expected || !desktopAuthStateFromLocation(`?desktop_auth=${state}`) || !code) {
     return;
   }
   pendingState = null;
-  localStorage.removeItem(pendingKey);
+  storageRemove(pendingKey);
   try {
     const res = await httpFetch(`${apiBase()}/api/auth/desktop/exchange`, {
       method: 'POST',

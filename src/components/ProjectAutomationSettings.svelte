@@ -24,8 +24,20 @@
   } from '../lib/automation/prefs';
   import { validateParamsList } from '../lib/automation/command';
   import { runAutomationScript } from '../lib/automation/run';
+  import {
+    automationScriptBuffer,
+    clearAutomationScriptBuffer,
+    publishAutomationScriptBuffer,
+    rebindAutomationScriptBuffer,
+  } from '../lib/automation/script-chat';
+  import { configuredAutocompleteModel, generateCodeAtCursor } from '../lib/editor/ai-complete';
+  import { autocompletePrefs } from '../lib/editor/ai-complete-prefs';
+  import { models } from '../lib/stores/app';
+  import { rebindAutomationScriptFormKey, requestOpenChat } from '../lib/stores/chat-sessions';
+  import { emitToast } from '../lib/toast';
   import SettingsSelect from './SettingsSelect.svelte';
   import AutomationRunDialog from './AutomationRunDialog.svelte';
+  import ContextMenu, { type MenuItem } from './ContextMenu.svelte';
   import { t, tr } from '../lib/i18n';
 
   const desktop = isDesktop();
@@ -60,7 +72,22 @@
   let checkBusy = $state(false);
   let formEl = $state<HTMLDivElement | null>(null);
   let nameInput = $state<HTMLInputElement | null>(null);
+  let scriptArea = $state<HTMLTextAreaElement | null>(null);
   let aiFormEl = $state<HTMLDivElement | null>(null);
+  let draftKey = $state('');
+  let appliedRevision = $state(0);
+  let menuOpen = $state(false);
+  let menuX = $state(0);
+  let menuY = $state(0);
+  let menuStart = $state(0);
+  let menuEnd = $state(0);
+  let generating = $state(false);
+  const formKey = $derived(editId ?? draftKey);
+  const canGenerateCode = $derived.by(() => {
+    void $autocompletePrefs.modelId;
+    void $models;
+    return !!configuredAutocompleteModel();
+  });
 
   const scripts = $derived($automationPrefs.scripts);
   const showCreateForm = $derived(editing && editId === null && copyAfterId === null);
@@ -85,10 +112,182 @@
     openCreate(req.target);
   });
 
+  $effect(() => {
+    if (!editing || mode !== 'inline' || !formKey) {
+      clearAutomationScriptBuffer();
+      return;
+    }
+    publishAutomationScriptBuffer({
+      formKey,
+      script,
+      lang: desktop ? lang : 'js',
+      name,
+      target,
+      scope,
+      params,
+      extensions: extensionsText,
+      showInEditor,
+      button,
+    });
+  });
+
+  $effect(() => {
+    const buf = $automationScriptBuffer;
+    if (!editing || mode !== 'inline' || !buf || buf.formKey !== formKey) return;
+    if (buf.revision === appliedRevision) return;
+    appliedRevision = buf.revision;
+    if (script !== buf.script) script = buf.script;
+  });
+
+  function onScriptContextMenu(event: MouseEvent) {
+    event.preventDefault();
+    const area = scriptArea;
+    if (!area) return;
+    menuStart = area.selectionStart;
+    menuEnd = area.selectionEnd;
+    menuX = event.clientX;
+    menuY = event.clientY;
+    menuOpen = true;
+  }
+
+  function restoreScriptSelection() {
+    const area = scriptArea;
+    if (!area) return;
+    area.focus();
+    area.setSelectionRange(menuStart, menuEnd);
+  }
+
+  async function copyScriptSelection() {
+    menuOpen = false;
+    const text = script.slice(menuStart, menuEnd);
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch (error) {
+      emitToast(error instanceof Error ? error.message : String(error), { variant: 'error' });
+    }
+  }
+
+  async function cutScriptSelection() {
+    menuOpen = false;
+    const text = script.slice(menuStart, menuEnd);
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch (error) {
+      emitToast(error instanceof Error ? error.message : String(error), { variant: 'error' });
+      return;
+    }
+    script = script.slice(0, menuStart) + script.slice(menuEnd);
+    menuEnd = menuStart;
+    await tick();
+    restoreScriptSelection();
+  }
+
+  async function pasteScriptSelection() {
+    menuOpen = false;
+    let text = '';
+    try {
+      text = await navigator.clipboard.readText();
+    } catch (error) {
+      emitToast(error instanceof Error ? error.message : String(error), { variant: 'error' });
+      return;
+    }
+    script = script.slice(0, menuStart) + text + script.slice(menuEnd);
+    menuStart = menuStart + text.length;
+    menuEnd = menuStart;
+    await tick();
+    restoreScriptSelection();
+  }
+
+  function selectAllScript() {
+    menuOpen = false;
+    menuStart = 0;
+    menuEnd = script.length;
+    restoreScriptSelection();
+  }
+
+  function openScriptChat() {
+    menuOpen = false;
+    if (!formKey) return;
+    requestOpenChat('', name.trim() || tr('settings.automation.chatTitle'), {
+      automationScript: { formKey },
+    });
+  }
+
+  async function generateScriptCode() {
+    if (generating || !configuredAutocompleteModel()) return;
+    menuOpen = false;
+    generating = true;
+    const start = menuStart;
+    const end = menuEnd;
+    const before = script.slice(0, start);
+    const after = script.slice(end);
+    const path = desktop && lang === 'shell' ? 'automation.sh' : 'automation.js';
+    try {
+      const text = await generateCodeAtCursor(path, before, after);
+      if (!text) return;
+      script = before + text + after;
+      menuStart = start + text.length;
+      menuEnd = menuStart;
+      await tick();
+      restoreScriptSelection();
+    } catch (error) {
+      emitToast(error instanceof Error ? error.message : String(error), { variant: 'error' });
+    } finally {
+      generating = false;
+    }
+  }
+
+  const scriptMenuItems = $derived<MenuItem[]>([
+    {
+      id: 'cut',
+      label: $t('editor.cut'),
+      disabled: menuStart === menuEnd,
+      onclick: () => void cutScriptSelection(),
+    },
+    {
+      id: 'copy',
+      label: $t('editor.copy'),
+      disabled: menuStart === menuEnd,
+      onclick: () => void copyScriptSelection(),
+    },
+    {
+      id: 'paste',
+      label: $t('editor.paste'),
+      onclick: () => void pasteScriptSelection(),
+    },
+    {
+      id: 'select-all',
+      label: $t('editor.selectAll'),
+      onclick: selectAllScript,
+    },
+    { kind: 'sep', id: 'script-sep' },
+    {
+      id: 'open-chat',
+      label: $t('settings.automation.openChat'),
+      onclick: openScriptChat,
+    },
+    ...(canGenerateCode
+      ? [
+          {
+            id: 'generate',
+            label: generating ? $t('settings.automation.generating') : $t('settings.automation.generateCode'),
+            disabled: generating,
+            onclick: () => void generateScriptCode(),
+          },
+        ]
+      : []),
+  ]);
+
   function resetForm() {
     editId = null;
     editing = false;
     copyAfterId = null;
+    draftKey = '';
+    appliedRevision = 0;
+    menuOpen = false;
+    clearAutomationScriptBuffer();
     target = '';
     name = '';
     lang = desktop ? 'shell' : 'js';
@@ -112,6 +311,7 @@
   function openCreate(prefillTarget = '') {
     resetForm();
     editing = true;
+    draftKey = `draft:${createScriptId()}`;
     target = prefillTarget;
     void scrollForm();
   }
@@ -127,6 +327,8 @@
   function openEdit(s: AutomationScript) {
     editing = true;
     editId = s.id;
+    draftKey = '';
+    appliedRevision = 0;
     copyAfterId = null;
     target = s.target;
     name = s.name;
@@ -165,6 +367,7 @@
   async function openCopy(s: AutomationScript) {
     openEdit(s);
     editId = null;
+    draftKey = `draft:${createScriptId()}`;
     copyAfterId = s.id;
     name = uniqueCopyName(s.name);
     await tick();
@@ -269,6 +472,10 @@
     if (idx >= 0) list[idx] = draft;
     else list.push(draft);
     if (!(await persist({ ...$automationPrefs, scripts: list, enabled: true }))) return;
+    if (draftKey && draftKey !== draft.id) {
+      rebindAutomationScriptBuffer(draftKey, draft.id);
+      rebindAutomationScriptFormKey(draftKey, draft.id);
+    }
     resetForm();
     status = tr('settings.common.saved');
   }
@@ -518,6 +725,7 @@
             <label class="field">
               <span>{$t('settings.automation.script')}</span>
               <textarea
+                bind:this={scriptArea}
                 rows="8"
                 bind:value={script}
                 placeholder={desktop && lang === 'shell'
@@ -528,6 +736,7 @@
                 autocapitalize="off"
                 autocomplete="off"
                 writingsuggestions="false"
+                oncontextmenu={onScriptContextMenu}
               ></textarea>
               <span class="hint">
                 {#if desktop && lang === 'shell'}
@@ -829,6 +1038,14 @@
     checkOpen = false;
   }}
   onConfirm={(payload) => void onCheckConfirm(payload)}
+/>
+
+<ContextMenu
+  open={menuOpen}
+  x={menuX}
+  y={menuY}
+  items={scriptMenuItems}
+  onClose={() => (menuOpen = false)}
 />
 
 <style>

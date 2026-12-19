@@ -1,4 +1,5 @@
 import { DB_NAME } from '../fs/idb';
+import { storageClear, storageGet, storageSet } from '../platform/local-store';
 
 /** Who currently owns localStorage / IndexedDB in this browser. */
 export const LOCAL_OWNER_KEY = 'ai-context:local-owner';
@@ -7,28 +8,27 @@ export const ANONYMOUS_OWNER = 'anonymous';
 export type OwnerSync = 'keep' | 'claim' | 'wipe';
 
 /**
- * keep — same owner, leave project data.
- * claim — first anonymous visit, stamp the owner and keep existing local files.
- * wipe — logout, login, or a different user: drop localStorage and IndexedDB.
+ * keep — same owner, or the session ended: leave project data.
+ * claim — first visit, or the first login after anonymous: stamp the owner and keep data.
+ * wipe — a different signed-in user: drop localStorage and IndexedDB.
  */
 export function ownerSyncAction(prev: string | null, userId: string | null): OwnerSync {
   const next = userId ?? ANONYMOUS_OWNER;
   if (prev === next) return 'keep';
-  if (prev === null && next === ANONYMOUS_OWNER) return 'claim';
+  if (next === ANONYMOUS_OWNER) {
+    return prev === null ? 'claim' : 'keep';
+  }
+  if (prev === null || prev === ANONYMOUS_OWNER) return 'claim';
   return 'wipe';
 }
 
 export function readLocalOwner(): string | null {
-  try {
-    return localStorage.getItem(LOCAL_OWNER_KEY);
-  } catch {
-    return null;
-  }
+  return storageGet(LOCAL_OWNER_KEY);
 }
 
 export function writeLocalOwner(userId: string | null): void {
   try {
-    localStorage.setItem(LOCAL_OWNER_KEY, userId ?? ANONYMOUS_OWNER);
+    storageSet(LOCAL_OWNER_KEY, userId ?? ANONYMOUS_OWNER);
   } catch {
     /* private mode */
   }
@@ -36,7 +36,7 @@ export function writeLocalOwner(userId: string | null): void {
 
 export async function clearBrowserStorage(): Promise<void> {
   try {
-    localStorage.clear();
+    storageClear();
   } catch {
     /* ignore */
   }

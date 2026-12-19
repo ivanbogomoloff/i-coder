@@ -9,6 +9,8 @@ import {
   writeLocalOwner,
 } from '../browser/user-data';
 import { enabled } from '../product/features';
+import { isDesktop } from '../platform/detect';
+import { storageGet, storageRemove, storageSet } from '../platform/local-store';
 import {
   fetchOfferVersion,
   takePendingOfferAccept,
@@ -37,11 +39,7 @@ export const authState = writable<AuthState>(initial);
 export const isAuthenticated = derived(authState, ($a) => $a.status === 'authenticated');
 
 export function hasHadSession(): boolean {
-  try {
-    return localStorage.getItem(HAD_SESSION_KEY) === '1';
-  } catch {
-    return false;
-  }
+  return storageGet(HAD_SESSION_KEY) === '1';
 }
 
 /** Optimistic hint before OAuth redirect so home can refreshAuth on return. */
@@ -51,20 +49,24 @@ export function markHadSession(): void {
 
 function setHadSession(value: boolean) {
   try {
-    if (value) localStorage.setItem(HAD_SESSION_KEY, '1');
-    else localStorage.removeItem(HAD_SESSION_KEY);
+    if (value) storageSet(HAD_SESSION_KEY, '1');
+    else storageRemove(HAD_SESSION_KEY);
   } catch {
     /* ignore quota / private mode */
   }
 }
 
 /**
- * Login, logout, and switching users share one browser profile.
- * Drop localStorage and IndexedDB unless this is the same owner reloading.
+ * Same owner reloads keep local data. Session expiry also keeps it.
+ * A different signed-in user wipes the shared profile.
  */
 export async function syncBrowserOwner(userId: string | null): Promise<void> {
-  const action = ownerSyncAction(readLocalOwner(), userId);
+  const prev = readLocalOwner();
+  const action = ownerSyncAction(prev, userId);
   if (action === 'wipe') await wipeBrowserUserData();
+  // Keep the last signed-in owner when the session ends, so the next login
+  // can tell the same person from a different account.
+  if (userId == null && prev && prev !== ANONYMOUS_OWNER) return;
   writeLocalOwner(userId);
 }
 
@@ -163,9 +165,13 @@ export async function acceptCurrentOffer(): Promise<void> {
   });
 }
 
-/** Home page: call /api/auth/me only if a session was previously established in this browser. */
+/** Home page: restore the session. Desktop always asks the cookie jar. */
 export async function refreshAuthIfHadSession(): Promise<void> {
   if (skipWithoutProductAuth()) return;
+  if (isDesktop()) {
+    await refreshAuth();
+    return;
+  }
   if (!hasHadSession()) {
     authState.set({ status: 'anonymous', user: null, usage: null, plan: null });
     if (readLocalOwner() !== ANONYMOUS_OWNER) await syncBrowserOwner(null);

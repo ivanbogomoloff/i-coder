@@ -1,5 +1,6 @@
 import { getDefaultLocale } from '../product/features';
 import type { ChatMode, FileEditMode, ProviderId } from '../types';
+import { formatAutomationScriptSnapshot } from '../automation/script-chat';
 import { fileProtocolByMode, searchReplaceProtocol, type FileProtocol } from './file-protocol';
 
 /** Strict Russian reply language directive. */
@@ -440,6 +441,8 @@ export type BuildSystemPromptOpts = {
   httpClient?: { path: string; line: number | null } | null;
   /** Database tab. Replaces the agent protocol with the database prompt. */
   dbClient?: { name: string; engine: string; database: string; table?: string | null } | null;
+  /** Automation-script tab. Appends the script rules and puts the live form in the snapshot. */
+  automationScript?: { formKey: string } | null;
   /** File-edit protocol snapshotted on the chat session. Empty means SEARCH/REPLACE. */
   fileProtocol?: FileEditMode;
   /** Desktop web search is on. Adds <web_search> and <fetch_page_text> to the protocol. */
@@ -996,6 +999,7 @@ export function buildImmutableSystemPrompt(
     | 'explainDiff'
     | 'httpClient'
     | 'dbClient'
+    | 'automationScript'
     | 'fileProtocol'
     | 'webTools'
     | 'mcpTools'
@@ -1020,7 +1024,7 @@ export function buildImmutableSystemPrompt(
   if (opts.explainDiff) {
     return [languageLine(ru, 'ask'), EXPLAIN_DIFF_SYSTEM_PROMPT].join('\n\n');
   }
-  return [
+  const protocol = [
     languageLine(ru, opts.mode),
     withoutBakedDirective(
       protocolText(
@@ -1033,6 +1037,36 @@ export function buildImmutableSystemPrompt(
       ),
     ),
   ].join('\n\n');
+  if (!opts.automationScript?.formKey) return protocol;
+  return `${protocol}\n\n${automationScriptProtocol(opts.mode === 'ask')}`;
+}
+
+/** Extra rules for a chat that edits one inline automation script. The agent/ask protocol stays. */
+function automationScriptProtocol(ask: boolean): string {
+  const write = ask
+    ? `This chat is Ask. Do not edit the script and do not emit <edit_script>. Explain the script and its settings in plain text.`
+    : `The only write tag is <edit_script>. It has no path attribute.
+<edit_script>
+...
+</edit_script>
+- If the body contains <<<<<<< SEARCH / ======= / >>>>>>> REPLACE, those hunks are applied to the current script. SEARCH must match exactly once, same rules as edit_file.
+- If there is no SEARCH marker, the body replaces the whole script. Use that to fill an empty field.
+FORBIDDEN: <create_file>, <edit_file>, <rename_file>, <delete_file>, <delete_directory>. Those tags do not write this script.
+You may still use read_file, search_code, and list_directory to inspect the project.
+<switch_mode> is not available. Stay in Agent (code), or the user switches this tab to Ask.`;
+  return `### AUTOMATION SCRIPT
+This chat edits one automation script. The script is not a project file. The live settings and script body are in <ide_context>.
+${write}
+
+How a script runs:
+- Target path: a file or folder relative to the project root. An empty target is the project root.
+- Scope: off, child folders, child files, all children, or listed extensions. The target itself always sees the script.
+- Parameters: named values the user fills when the script runs.
+- The script can appear as a button in the header and as an item in the editor context menu.
+
+JavaScript: currentDir, currentFile, currentSelectionText, currentCaretLineText, currentClass, currentMethod, files(path), readFile(path), toast(message), openChat(prompt, title). Return 1 to open the console.
+Shell: $CURRENT_DIR, $CURRENT_FILE, $CURRENT_SELECTION_TEXT, $CURRENT_CARET_LINE_TEXT, $CURRENT_CLASS, $CURRENT_METHOD. Parameters become environment variables. The working directory is the project root.
+On a file, CURRENT_DIR / currentDir is the folder and CURRENT_FILE / currentFile is the file. On a folder, currentFile is empty.`;
 }
 
 /** First meta line for the mode. Plan has none. Terminal must not say AGENT. */
@@ -1098,6 +1132,10 @@ export function buildContextSnapshotText(opts: BuildSystemPromptOpts): string {
 
     const attachedText = attachedFilesText(opts.attachedFiles);
     if (attachedText) parts.push(attachedText);
+  }
+
+  if (opts.automationScript?.formKey) {
+    parts.push(formatAutomationScriptSnapshot(opts.automationScript.formKey));
   }
 
   const body = parts.filter(Boolean).join('\n\n');

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { FolderOpen, FolderPlus, Sparkles, Cloud, Download } from 'lucide-svelte';
+  import { FolderOpen, FolderPlus, Sparkles, Cloud, Download, X } from 'lucide-svelte';
   import { buildLabel } from '../lib/build-info';
   import { locale, t } from '../lib/i18n';
   import { isDesktop } from '../lib/platform/detect';
@@ -21,12 +21,14 @@
     onCreate,
     onOpen,
     onOpenRecent,
+    onForgetRecent,
     onOpenCloud,
   }: {
     recent?: RecentProject[];
     onCreate: () => void;
     onOpen: () => void;
     onOpenRecent: (project: RecentProject) => void;
+    onForgetRecent: (project: RecentProject) => void;
     onOpenCloud: () => void;
   } = $props();
 
@@ -85,7 +87,7 @@
     };
   });
 
-  const recentLimit = desktop ? MAX_RECENT_PROJECTS : 3;
+  const recentLimit = MAX_RECENT_PROJECTS;
   const cloudRecent = $derived(
     $productChrome && $isAuthenticated
       ? recent
@@ -175,7 +177,7 @@
             <p class="recent-label"><Cloud size={14} /> {$t('shell.group.cloud')}</p>
             <ul class="recent-list">
               {#each cloudRecent as project (project.projectId)}
-                <li>
+                <li class="recent-row">
                   <button
                     class="recent-item"
                     type="button"
@@ -184,6 +186,15 @@
                   >
                     <Cloud size={16} />
                     <span class="recent-name">{isDefaultProjectName(project.name) ? $t('shell.project.untitled') : project.name}</span>
+                  </button>
+                  <button
+                    class="recent-forget"
+                    type="button"
+                    title={$t('shell.welcome.forgetRecent')}
+                    aria-label={$t('shell.welcome.forgetRecent')}
+                    onclick={() => onForgetRecent(project)}
+                  >
+                    <X size={14} />
                   </button>
                 </li>
               {/each}
@@ -194,8 +205,8 @@
               <FolderOpen size={14} /> {$t('shell.group.local')}
             </p>
             <ul class="recent-list">
-              {#each localRecent as project (project.name + project.lastOpened)}
-                <li>
+              {#each localRecent as project (project.projectId)}
+                <li class="recent-row">
                   <button
                     class="recent-item"
                     type="button"
@@ -204,6 +215,15 @@
                   >
                     <FolderOpen size={16} />
                     <span class="recent-name">{isDefaultProjectName(project.name) ? $t('shell.project.untitled') : project.name}</span>
+                  </button>
+                  <button
+                    class="recent-forget"
+                    type="button"
+                    title={$t('shell.welcome.forgetRecent')}
+                    aria-label={$t('shell.welcome.forgetRecent')}
+                    onclick={() => onForgetRecent(project)}
+                  >
+                    <X size={14} />
                   </button>
                 </li>
               {/each}
@@ -416,11 +436,18 @@
     gap: 0.4rem;
   }
 
+  .recent-row {
+    display: flex;
+    align-items: stretch;
+    gap: 0.35rem;
+  }
+
   .recent-item {
     display: flex;
     align-items: center;
     gap: 0.6rem;
-    width: 100%;
+    flex: 1;
+    min-width: 0;
     padding: 0.65rem 0.85rem;
     border-radius: 0.65rem;
     border: 1px solid color-mix(in oklab, var(--border) 80%, transparent);
@@ -439,6 +466,30 @@
     border-color: color-mix(in oklab, var(--accent) 55%, var(--border));
     background: color-mix(in oklab, var(--bg-elevated) 80%, transparent);
     transform: translateY(-1px);
+  }
+
+  .recent-forget {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    width: 2.35rem;
+    padding: 0;
+    border-radius: 0.65rem;
+    border: 1px solid color-mix(in oklab, var(--border) 80%, transparent);
+    background: color-mix(in oklab, var(--bg-elevated) 55%, transparent);
+    color: var(--fg-muted);
+    cursor: pointer;
+    transition:
+      border-color 0.18s ease,
+      background 0.18s ease,
+      color 0.18s ease;
+  }
+
+  .recent-forget:hover {
+    border-color: color-mix(in oklab, var(--accent) 55%, var(--border));
+    background: color-mix(in oklab, var(--bg-elevated) 80%, transparent);
+    color: var(--fg);
   }
 
   .recent-name {

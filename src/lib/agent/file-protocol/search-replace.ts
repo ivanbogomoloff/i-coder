@@ -57,7 +57,7 @@ function stripHunkFences(text: string): string {
   return lines.join('\n');
 }
 
-function parseHunks(body: string): { search: string; replace: string }[] {
+export function parseSearchReplaceHunks(body: string): { search: string; replace: string }[] {
   const hunks: { search: string; replace: string }[] = [];
   const push = (search: string, replace: string) => {
     hunks.push({
@@ -309,7 +309,7 @@ function parseEditFile(input: FileTagInput): FileTagOutcome {
       action: {
         type: 'edit_file',
         path: pathFromAttrs(input.attrs),
-        hunks: input.conflictResolve ? parseConflictHunks(input.body) : parseHunks(input.body),
+        hunks: input.conflictResolve ? parseConflictHunks(input.body) : parseSearchReplaceHunks(input.body),
         body: input.body,
       },
     };

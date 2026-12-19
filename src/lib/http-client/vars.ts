@@ -1,9 +1,10 @@
 import { get, writable } from 'svelte/store';
+import { storageGet, storageRemove, storageSet } from '../platform/local-store';
 import { storageProjectKey } from './env';
 
 export type FileVarMap = Record<string, string>;
 
-/** In-memory mirror; also written to localStorage. */
+/** In-memory mirror; also written to local storage. */
 const cache = new Map<string, FileVarMap>();
 
 function storageKey(projectKey: string, filePath: string): string {
@@ -12,7 +13,7 @@ function storageKey(projectKey: string, filePath: string): string {
 
 function readStorage(projectKey: string, filePath: string): FileVarMap {
   try {
-    const raw = localStorage.getItem(storageKey(projectKey, filePath));
+    const raw = storageGet(storageKey(projectKey, filePath));
     if (!raw) return {};
     const parsed = JSON.parse(raw) as unknown;
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
@@ -30,8 +31,8 @@ function readStorage(projectKey: string, filePath: string): FileVarMap {
 function writeStorage(projectKey: string, filePath: string, vars: FileVarMap): void {
   try {
     const key = storageKey(projectKey, filePath);
-    if (!Object.keys(vars).length) localStorage.removeItem(key);
-    else localStorage.setItem(key, JSON.stringify(vars));
+    if (!Object.keys(vars).length) storageRemove(key);
+    else storageSet(key, JSON.stringify(vars));
   } catch {
     /* ignore */
   }

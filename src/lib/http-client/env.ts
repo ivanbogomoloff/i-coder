@@ -1,5 +1,6 @@
 import { getWorkspace } from '../fs/store';
 import { tr } from '../i18n';
+import { storageGet, storageRemove, storageSet } from '../platform/local-store';
 import { dirOf } from './paths';
 
 export type HttpEnvFile = Record<string, Record<string, string>>;
@@ -112,7 +113,7 @@ export function storageProjectKey(projectKey: string): string {
 
 export function loadSelectedEnvName(projectKey: string): string | null {
   try {
-    return localStorage.getItem(ENV_NAME_KEY + storageProjectKey(projectKey));
+    return storageGet(ENV_NAME_KEY + storageProjectKey(projectKey));
   } catch {
     return null;
   }
@@ -121,8 +122,8 @@ export function loadSelectedEnvName(projectKey: string): string | null {
 export function saveSelectedEnvName(projectKey: string, name: string | null): void {
   try {
     const key = ENV_NAME_KEY + storageProjectKey(projectKey);
-    if (!name) localStorage.removeItem(key);
-    else localStorage.setItem(key, name);
+    if (!name) storageRemove(key);
+    else storageSet(key, name);
   } catch {
     /* ignore */
   }
@@ -130,7 +131,7 @@ export function saveSelectedEnvName(projectKey: string, name: string | null): vo
 
 export function loadProxyOverride(projectKey: string): string {
   try {
-    return localStorage.getItem(PROXY_KEY + storageProjectKey(projectKey)) ?? '';
+    return storageGet(PROXY_KEY + storageProjectKey(projectKey)) ?? '';
   } catch {
     return '';
   }
@@ -139,8 +140,8 @@ export function loadProxyOverride(projectKey: string): string {
 export function saveProxyOverride(projectKey: string, proxy: string): void {
   try {
     const key = PROXY_KEY + storageProjectKey(projectKey);
-    if (!proxy.trim()) localStorage.removeItem(key);
-    else localStorage.setItem(key, proxy);
+    if (!proxy.trim()) storageRemove(key);
+    else storageSet(key, proxy);
   } catch {
     /* ignore */
   }

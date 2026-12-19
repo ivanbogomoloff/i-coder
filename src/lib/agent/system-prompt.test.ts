@@ -529,3 +529,64 @@ describe('general agent prompt', () => {
     expect(snap).not.toContain('You are in TERMINAL mode');
   });
 });
+
+describe('automation script chat prompt', () => {
+  it('keeps the agent protocol and adds edit_script rules', () => {
+    const prompt = buildImmutableSystemPrompt({
+      provider: 'openai',
+      mode: 'agent',
+      ru: true,
+      automationScript: { formKey: 'script-1' },
+    });
+    expect(prompt).toContain('<thought>');
+    expect(prompt).toContain('read_file');
+    expect(prompt).toContain('<edit_script>');
+    expect(prompt).toContain('FORBIDDEN: <create_file>');
+    expect(prompt).toContain('$CURRENT_DIR');
+    expect(prompt).toContain('currentDir');
+    expect(prompt).toContain('Return 1 to open the console');
+  });
+
+  it('gives Ask the same script reference without a write tag', () => {
+    const prompt = buildImmutableSystemPrompt({
+      provider: 'openai',
+      mode: 'ask',
+      ru: true,
+      automationScript: { formKey: 'script-1' },
+    });
+    expect(prompt).toContain('Ask mode');
+    expect(prompt).toContain('$CURRENT_DIR');
+    expect(prompt).toContain('Do not edit the script');
+    expect(prompt).not.toContain('The only write tag is <edit_script>');
+  });
+
+  it('puts the live script into the IDE snapshot', async () => {
+    const { publishAutomationScriptBuffer, clearAutomationScriptBuffer } = await import(
+      '../automation/script-chat'
+    );
+    publishAutomationScriptBuffer({
+      formKey: 'script-1',
+      script: 'return currentDir;',
+      lang: 'js',
+      name: 'Where am I',
+      target: 'src',
+      scope: 'files',
+      params: [{ key: 'OUT', value: 'dist' }],
+      extensions: '',
+      showInEditor: true,
+      button: false,
+    });
+    const snap = buildContextSnapshotText({
+      provider: 'openai',
+      mode: 'agent',
+      workspaceName: 'demo',
+      projectStructure: '',
+      activeFile: null,
+      automationScript: { formKey: 'script-1' },
+    });
+    expect(snap).toContain('Where am I');
+    expect(snap).toContain('return currentDir;');
+    expect(snap).toContain('OUT=dist');
+    clearAutomationScriptBuffer();
+  });
+});

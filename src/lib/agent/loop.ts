@@ -20,6 +20,7 @@ import {
   readSessionDbClient,
   readSessionExplainDiff,
   readSessionFileProtocol,
+  readSessionAutomationScript,
   readSessionHttpClient,
   readSessionMessages,
   readSessionMode,
@@ -1179,6 +1180,7 @@ function publishEmptyContextPrefix(
   explainDiff = false,
   httpClient: { path: string; line: number | null } | null = null,
   dbClient: { name: string; engine: string; database: string; table?: string | null } | null = null,
+  automationScript: { formKey: string } | null = null,
   fileProtocol: ReturnType<typeof readSessionFileProtocol> = 'search-replace',
   mcpTools = false,
   mcpCatalog = '',
@@ -1201,6 +1203,7 @@ function publishEmptyContextPrefix(
       explainDiff,
       httpClient,
       dbClient,
+      automationScript,
       fileProtocol,
       webTools: webToolsEnabled(),
       mcpTools,
@@ -1913,6 +1916,7 @@ async function runAgentLoop(opts: {
     const conflictResolve = readSessionConflictResolve(sessionId);
     const explainDiff = readSessionExplainDiff(sessionId);
     const httpClient = readSessionHttpClient(sessionId);
+    const automationScript = readSessionAutomationScript(sessionId);
     const fileProtocol = readSessionFileProtocol(sessionId);
     const mcpListed =
       httpClient || dbClient || conflictResolve || explainDiff
@@ -1947,6 +1951,7 @@ async function runAgentLoop(opts: {
         explainDiff,
         httpClient,
         dbClient,
+        automationScript,
         fileProtocol,
         webTools: webToolsEnabled(),
         mcpTools: mcpToolsOn,
@@ -2064,14 +2069,17 @@ async function runAgentLoop(opts: {
       }
 
       if (!httpClient && !dbClient && !conflictResolve) {
-        const promptOpts = buildPromptOpts(
-          model,
-          fs,
-          mode,
-          selective,
-          await resolveProjectRules(mentions),
-          ru,
-        );
+        const promptOpts = {
+          ...buildPromptOpts(
+            model,
+            fs,
+            mode,
+            selective,
+            await resolveProjectRules(mentions),
+            ru,
+          ),
+          automationScript,
+        };
         if (signal.aborted) break;
         const userSnapshot = buildContextSnapshotText({
           ...promptOpts,
@@ -2116,6 +2124,7 @@ async function runAgentLoop(opts: {
         explainDiff,
         httpClient,
         dbClient,
+        automationScript,
         fileProtocol,
         mcpToolsOn,
         orchestrated ? '' : mcpSuffix,
@@ -2311,7 +2320,10 @@ async function runAgentLoop(opts: {
           );
           break;
         }
-        const parsedAsk = parseXmlActions(fullResponse, { fileProtocol });
+        const parsedAsk = parseXmlActions(fullResponse, {
+          fileProtocol,
+          automationScript: !!automationScript,
+        });
         const hasRead = parsedAsk.actions.some(
           (a) =>
             a.type === 'read_file' ||
@@ -2346,6 +2358,7 @@ async function runAgentLoop(opts: {
           confirmDangerous: hooks.confirmDangerous,
           sessionId,
           fileProtocol,
+          automationScript,
           signal: runSignal(),
           agentTurnId,
           onToolStatus: (line) => publishRun(sessionId, { toolLine: line }, signal),
@@ -2377,6 +2390,7 @@ async function runAgentLoop(opts: {
         conflictResolve,
         httpClient: !!httpClient,
         dbClient: !!dbClient,
+        automationScript: !!automationScript,
         fileProtocol,
       });
       const draftingPlan = mode === 'plan' && !opts.markPlanComplete;
@@ -2484,6 +2498,7 @@ async function runAgentLoop(opts: {
             dbClient: dbClient
               ? { connectionId: dbClient.connectionId, name: dbClient.name, database: dbClient.database }
               : null,
+            automationScript,
             fileProtocol,
             signal: runSignal(),
             agentTurnId,

@@ -32,6 +32,7 @@ const BROWSER_ACTIONS = new Set([
 const EDIT_ACTIONS = new Set([
   'create_file',
   'edit_file',
+  'edit_script',
   'write_file',
   'apply_patch',
   'delete_file',
@@ -51,6 +52,7 @@ const STATUS_VERB_KEYS: Record<string, string> = {
   list_dir: 'chat.activity.verb.listDirectory',
   create_file: 'chat.activity.verb.createFile',
   edit_file: 'chat.activity.verb.editFile',
+  edit_script: 'chat.activity.verb.editScript',
   write_file: 'chat.activity.verb.writeFile',
   apply_patch: 'chat.activity.verb.editFile',
   delete_file: 'chat.activity.verb.deleteFile',

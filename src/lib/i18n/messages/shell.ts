@@ -91,6 +91,7 @@ export const shell = {
     'shell.group.cloud': 'Cloud',
     'shell.group.local': 'Local',
     'shell.welcome.cloudItem': '{name} (cloud)',
+    'shell.welcome.forgetRecent': 'Remove from recent',
 
     'shell.menu.label': 'Main menu',
     'shell.menu.openFolder': 'Open folder',
@@ -328,6 +329,7 @@ export const shell = {
     'shell.group.cloud': 'Облачные',
     'shell.group.local': 'Локальные',
     'shell.welcome.cloudItem': '{name} (облако)',
+    'shell.welcome.forgetRecent': 'Убрать из недавних',
 
     'shell.menu.label': 'Главное меню',
     'shell.menu.openFolder': 'Открыть папку',

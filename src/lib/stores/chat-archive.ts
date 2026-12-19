@@ -16,6 +16,7 @@ import {
   snapshotProjectChat,
   normalizeSessionTokenUsage,
   type ChatSession,
+  type AutomationScriptSession,
   type DbClientSession,
   type HttpClientSession,
   type ProjectChatDocument,
@@ -37,6 +38,7 @@ export type ChatArchiveEntry = {
   conflictResolve?: boolean;
   httpClient?: HttpClientSession;
   dbClient?: DbClientSession;
+  automationScript?: AutomationScriptSession;
   tokenUsage?: SessionTokenUsage;
 };
 
@@ -85,6 +87,7 @@ function toEntry(session: ChatSession, createdAt: number): ChatArchiveEntry {
     ...(session.conflictResolve ? { conflictResolve: true } : {}),
     ...(session.httpClient ? { httpClient: session.httpClient } : {}),
     ...(session.dbClient ? { dbClient: session.dbClient } : {}),
+    ...(session.automationScript ? { automationScript: session.automationScript } : {}),
     ...(session.tokenUsage ? { tokenUsage: { ...session.tokenUsage } } : {}),
   };
 }
@@ -144,6 +147,13 @@ function normalizeEntry(raw: unknown): ChatArchiveEntry | null {
     typeof entry.dbClient.name === 'string'
       ? entry.dbClient
       : undefined;
+  const automationScript =
+    entry.automationScript &&
+    typeof entry.automationScript === 'object' &&
+    typeof entry.automationScript.formKey === 'string' &&
+    entry.automationScript.formKey.trim()
+      ? { formKey: entry.automationScript.formKey.trim() }
+      : undefined;
   const pinnedSkillIds = Array.isArray(entry.pinnedSkillIds)
     ? entry.pinnedSkillIds.filter((id): id is string => typeof id === 'string' && id.length > 0)
     : [];
@@ -155,7 +165,13 @@ function normalizeEntry(raw: unknown): ChatArchiveEntry | null {
     title: typeof entry.title === 'string' ? entry.title.trim() : '',
     messages,
     plan: entry.plan && typeof entry.plan === 'object' ? (entry.plan as PersistedPlan) : null,
-    mode: httpClient || dbClient ? 'agent' : normalizeChatMode(entry.mode, 'agent'),
+    mode: httpClient || dbClient
+      ? 'agent'
+      : automationScript
+        ? entry.mode === 'ask'
+          ? 'ask'
+          : 'agent'
+        : normalizeChatMode(entry.mode, 'agent'),
     modelId: typeof entry.modelId === 'string' && entry.modelId ? entry.modelId : null,
     request: normalizeModelRequest(entry.request),
     fileProtocol,
@@ -163,6 +179,7 @@ function normalizeEntry(raw: unknown): ChatArchiveEntry | null {
     ...(entry.conflictResolve === true ? { conflictResolve: true } : {}),
     ...(httpClient ? { httpClient } : {}),
     ...(dbClient ? { dbClient } : {}),
+    ...(automationScript ? { automationScript } : {}),
     ...(tokenUsage ? { tokenUsage } : {}),
   };
 }

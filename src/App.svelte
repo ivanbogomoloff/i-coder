@@ -12,6 +12,7 @@
     changeProject,
     closeProject,
     listRecentProjects,
+    forgetRecentProject,
     openCloudProject,
     openRecentProject,
     reopenRecentLocalFolder,
@@ -256,6 +257,15 @@
     }
   }
 
+  async function handleForgetRecent(project: RecentProject) {
+    try {
+      await forgetRecentProject(project);
+      await refreshRecent();
+    } catch (e) {
+      reportToastError(showToast, e);
+    }
+  }
+
   async function handleOpenRecent(project: RecentProject) {
     try {
       await openRecentProject(project);
@@ -334,6 +344,7 @@
     onCreate={handleCreate}
     onOpen={handleOpen}
     onOpenRecent={handleOpenRecent}
+    onForgetRecent={(project) => void handleForgetRecent(project)}
     onOpenCloud={handleOpenCloudList}
   />
   {#if $productChrome}

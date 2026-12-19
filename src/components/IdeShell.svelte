@@ -395,7 +395,7 @@
   }
   const canSaveFile = $derived(getActiveFilePath($ui) != null);
   const isSplit = $derived(!!$ui.split);
-  const recentMenuLimit = isDesktop() ? MAX_RECENT_PROJECTS : 3;
+  const recentMenuLimit = MAX_RECENT_PROJECTS;
   const recentCloudProjects = $derived(
     recent
       .filter((p): p is Extract<RecentProject, { kind: 'cloud' }> => p.kind === 'cloud')

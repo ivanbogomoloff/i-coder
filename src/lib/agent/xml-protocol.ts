@@ -5,7 +5,8 @@ import { decodeXmlEntities, scanRunCommand } from './run-command-scan';
 import { callMcpTool } from '../mcp/client';
 import { assertSafePath, attrValue, parseLineAttr, pathFromAttrs } from './xml-attrs';
 import { createFileBodyProblem } from './file-protocol/common-ops';
-import { linePatchExtraEditMessage, resolveFileProtocol } from './file-protocol';
+import { linePatchExtraEditMessage, parseSearchReplaceHunks, resolveFileProtocol } from './file-protocol';
+import { applyAutomationScriptEdit } from '../automation/script-chat';
 import { withFileQueue, withFileQueues } from './file-queue';
 import { fileLines } from './file-protocol/text';
 import type { FileProtocol } from './file-protocol';
@@ -91,7 +92,9 @@ export type XmlAction =
   | { type: 'browser_click'; id: number }
   | { type: 'browser_type'; id: number; text: string }
   | { type: 'browser_key'; key: string }
-  | { type: 'browser_scroll'; dy: number };
+  | { type: 'browser_scroll'; dy: number }
+  /** Automation-script chat: edit the open inline script. No path. */
+  | { type: 'edit_script'; body: string; hunks: { search: string; replace: string }[] };
 
 export type StageEvent = {
   type: 'start_stage' | 'complete_stage';
@@ -117,6 +120,7 @@ export type ParsedXmlReply = {
 const WRITE_ACTIONS = new Set([
   'create_file',
   'edit_file',
+  'edit_script',
   'delete_directory',
   'delete_file',
   'rename_file',
@@ -143,6 +147,7 @@ export function actionPathLabel(action: XmlAction): string {
   if (action.type === 'browser_key') return action.key;
   if (action.type === 'browser_scroll') return String(action.dy);
   if (action.type === 'switch_mode') return action.mode;
+  if (action.type === 'edit_script') return '';
   return action.path;
 }
 
@@ -188,11 +193,11 @@ function pathHintFromAttrs(kind: string, attrs: string): string | undefined {
 /** After stripping closed tags, leftover open write tags were never executed. */
 function collectUnclosedWriteErrors(text: string): XmlExecResult[] {
   const stripped = text.replace(
-    /<(create_file|edit_file|read_file|search_code|list_directory|delete_directory|delete_file|rename_file|http_request|db|web_search|fetch_page_text|use_mcp_tool|browser_navigate|browser_snapshot|browser_click|browser_type|browser_key|browser_scroll)\b([^>]*?)(?:\/>|>([\s\S]*?)<\/\1>)/gi,
+    /<(create_file|edit_file|edit_script|read_file|search_code|list_directory|delete_directory|delete_file|rename_file|http_request|db|web_search|fetch_page_text|use_mcp_tool|browser_navigate|browser_snapshot|browser_click|browser_type|browser_key|browser_scroll)\b([^>]*?)(?:\/>|>([\s\S]*?)<\/\1>)/gi,
     '',
   );
   const openRe =
-    /<(create_file|edit_file|delete_directory|delete_file|rename_file|db)\b([^>]*)>/i;
+    /<(create_file|edit_file|edit_script|delete_directory|delete_file|rename_file|db)\b([^>]*)>/i;
   const open = openRe.exec(stripped);
   if (!open) return [];
   const kind = open[1].toLowerCase();
@@ -255,6 +260,8 @@ export type ParseXmlOptions = {
   dbClient?: boolean;
   /** Session file protocol. Ignored for HTTP chats and conflict-resolve chats. */
   fileProtocol?: FileEditMode;
+  /** Automation-script chat: parse `<edit_script>` and refuse project-file writes. */
+  automationScript?: boolean;
 };
 
 const FILE_TAG_NAMES = new Set(['create_file', 'edit_file', 'read_file', 'delete_file']);
@@ -388,7 +395,15 @@ export { rewriteDsmlCalls } from './dsml';
  * Parse assistant XML protocol reply into thought + actions (document order).
  */
 const PROTOCOL_TAG_RE =
-  /<(create_file|edit_file|read_file|search_code|list_directory|delete_directory|delete_file|rename_file|http_request|db|web_search|fetch_page_text|use_mcp_tool|browser_navigate|browser_snapshot|browser_click|browser_type|browser_key|browser_scroll|switch_mode)\b([^>]*?)(?:\/>|>([\s\S]*?)<\/\1>)/gi;
+  /<(create_file|edit_file|edit_script|read_file|search_code|list_directory|delete_directory|delete_file|rename_file|http_request|db|web_search|fetch_page_text|use_mcp_tool|browser_navigate|browser_snapshot|browser_click|browser_type|browser_key|browser_scroll|switch_mode)\b([^>]*?)(?:\/>|>([\s\S]*?)<\/\1>)/gi;
+
+const AUTOMATION_FILE_WRITES = new Set([
+  'create_file',
+  'edit_file',
+  'rename_file',
+  'delete_file',
+  'delete_directory',
+]);
 
 export function parseXmlActions(raw: string, opts?: ParseXmlOptions): ParsedXmlReply {
   const text = stripOuterFences(raw);
@@ -415,7 +430,41 @@ export function parseXmlActions(raw: string, opts?: ParseXmlOptions): ParsedXmlR
     const selfClosing = m[0].endsWith('/>');
 
     try {
-      if (FILE_TAG_NAMES.has(kind)) {
+      if (opts?.automationScript && AUTOMATION_FILE_WRITES.has(kind)) {
+        parseErrors.push({
+          toolName: kind,
+          content: `Error (${kind}): this chat edits the automation script, not project files. Use <edit_script>.`,
+        });
+        continue;
+      } else if (kind === 'edit_script') {
+        if (!opts?.automationScript) {
+          parseErrors.push({
+            toolName: 'edit_script',
+            content: 'Error (edit_script): available only in an automation script chat.',
+          });
+          continue;
+        }
+        if (selfClosing) {
+          parseErrors.push({
+            toolName: 'edit_script',
+            content:
+              'Error (edit_script): self-closing tag is invalid; provide the script body and a closing </edit_script>.',
+          });
+          continue;
+        }
+        const scriptBody = body.replace(/^\r?\n/, '').replace(/\r?\n$/, '');
+        const hasSearch = /<<<<<<<\s*SEARCH/.test(scriptBody);
+        const hunks = hasSearch ? parseSearchReplaceHunks(scriptBody) : [];
+        if (hasSearch && !hunks.length) {
+          parseErrors.push({
+            toolName: 'edit_script',
+            content:
+              'Error (edit_script): SEARCH/REPLACE hunks were not found. Use <<<<<<< SEARCH / ======= / >>>>>>> REPLACE, or send the whole script with no SEARCH marker.',
+          });
+          continue;
+        }
+        ordered.push({ at: m.index, action: { type: 'edit_script', body: scriptBody, hunks } });
+      } else if (FILE_TAG_NAMES.has(kind)) {
         acceptFileTag(
           fileProtocol,
           kind as 'create_file' | 'edit_file' | 'read_file' | 'delete_file',
@@ -731,6 +780,8 @@ export type XmlExecContext = {
   httpClient?: { path: string } | null;
   /** Database chat bound to one saved connection. Other tools are rejected. */
   dbClient?: { connectionId: string; name: string; database: string } | null;
+  /** Automation-script chat bound to one inline form. File writes are rejected. */
+  automationScript?: { formKey: string } | null;
   /** Session file protocol. HTTP forces line-patches, conflict forces search-replace. */
   fileProtocol?: FileEditMode;
   signal?: AbortSignal;
@@ -1092,6 +1143,22 @@ export async function executeXmlActions(
         continue;
       }
     }
+    if (ctx.automationScript) {
+      if (AUTOMATION_FILE_WRITES.has(action.type)) {
+        results.push({
+          toolName: action.type,
+          path: actionPathLabel(action) || undefined,
+          content: `Error (${action.type}): this chat edits the automation script, not project files. Use <edit_script>.`,
+        });
+        continue;
+      }
+    } else if (action.type === 'edit_script') {
+      results.push({
+        toolName: 'edit_script',
+        content: 'Error (edit_script): available only in an automation script chat.',
+      });
+      continue;
+    }
     if (ctx.dbClient) {
       const label = actionPathLabel(action);
       if (action.type !== 'db') {
@@ -1398,6 +1465,24 @@ export async function executeXmlActions(
               })
             : 'Error (db): available only in a database chat tab.';
           results.push({ toolName: 'db', path: action.conn, content });
+          break;
+        }
+        case 'edit_script': {
+          const bound = ctx.automationScript;
+          if (!bound) {
+            results.push({
+              toolName: 'edit_script',
+              content: 'Error (edit_script): available only in an automation script chat.',
+            });
+            break;
+          }
+          const applied = applyAutomationScriptEdit(bound.formKey, action.body);
+          results.push({
+            toolName: 'edit_script',
+            content: applied.ok
+              ? 'Updated the automation script in the open form.'
+              : applied.error,
+          });
           break;
         }
         case 'search_code': {

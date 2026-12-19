@@ -367,6 +367,29 @@ async function requestFimCompletion(
   return content;
 }
 
+/**
+ * Same completion the editor inserts, for a plain textarea.
+ * `before` / `after` are the text around the caret, or around a selection that will be replaced.
+ */
+export async function generateCodeAtCursor(
+  path: string,
+  before: string,
+  after: string,
+  signal?: AbortSignal,
+): Promise<string> {
+  const model = configuredAutocompleteModel();
+  if (!model) throw new Error(AI_COMPLETE_UNCONFIGURED);
+  const prefix = before.slice(-PREFIX_CHARS);
+  const suffix = after.slice(0, SUFFIX_CHARS);
+  const abort = signal ?? new AbortController().signal;
+  const icoder = isIcoderFamily(model.provider);
+  const fim = model.fimSupport === true;
+  const content = fim
+    ? await requestFimCompletion(model, path, prefix, suffix, abort)
+    : await requestChatCompletion(model, path, prefix, suffix, icoder, abort);
+  return stripEchoedPrefix(sanitizeCompletion(fim ? trimFimStops(content) : content), prefix);
+}
+
 async function requestCompletion(
   view: EditorView,
   path: string,

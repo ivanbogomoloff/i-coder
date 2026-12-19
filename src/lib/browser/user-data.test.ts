@@ -6,11 +6,18 @@ describe('ownerSyncAction', () => {
     expect(ownerSyncAction(null, null)).toBe('claim');
   });
 
-  it('wipes when someone logs in or the user id changes', () => {
-    expect(ownerSyncAction(ANONYMOUS_OWNER, 'user-b')).toBe('wipe');
+  it('keeps data when the session ends', () => {
+    expect(ownerSyncAction('user-a', null)).toBe('keep');
+    expect(ownerSyncAction(ANONYMOUS_OWNER, null)).toBe('keep');
+  });
+
+  it('keeps data on the first login after anonymous', () => {
+    expect(ownerSyncAction(ANONYMOUS_OWNER, 'user-b')).toBe('claim');
+    expect(ownerSyncAction(null, 'user-a')).toBe('claim');
+  });
+
+  it('wipes when a different user signs in', () => {
     expect(ownerSyncAction('user-a', 'user-b')).toBe('wipe');
-    expect(ownerSyncAction('user-a', null)).toBe('wipe');
-    expect(ownerSyncAction(null, 'user-a')).toBe('wipe');
   });
 
   it('keeps data when the same user reloads', () => {

@@ -46,6 +46,7 @@ import {
 import { normalizeHeaderMap, normalizePayloadMap } from '../llm/extra';
 import { defaultChatMode, normalizeChatMode } from '../chat-mode';
 import { isDesktop } from '../platform/detect';
+import { storageGet, storageRemove, storageSet } from '../platform/local-store';
 import { normalizeWebSearchSettings } from '../web-search/settings';
 import { DEFAULT_SKILL_FOLDERS, normalizeSkillFolders } from '../skills/folders';
 import { defaultWebSearchSettings } from '../web-search/types';
@@ -344,12 +345,12 @@ function finishPersist(state: ProjectPersist): ProjectPersist {
 
 export function loadPersist(): ProjectPersist {
   try {
-    localStorage.removeItem(LEGACY_PROJECT_KEY);
+    storageRemove(LEGACY_PROJECT_KEY);
   } catch {
     /* private mode */
   }
   try {
-    const raw = localStorage.getItem(SETTINGS_KEY);
+    const raw = storageGet(SETTINGS_KEY);
     if (!raw) return finishPersist(defaultPersist());
     const parsed = JSON.parse(raw) as ProjectPersist;
     if (parsed?.version !== 1) return finishPersist(defaultPersist());
@@ -469,7 +470,7 @@ export function savePersist(state: ProjectPersist): void {
   if (saveTimer) clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
     try {
-      localStorage.setItem(SETTINGS_KEY, JSON.stringify(state));
+      storageSet(SETTINGS_KEY, JSON.stringify(state));
     } catch (e) {
       if (e instanceof DOMException && e.name === 'QuotaExceededError') {
         window.dispatchEvent(new CustomEvent('ai-coder:quota', { detail: 'Не удалось сохранить настройки: квота storage' }));

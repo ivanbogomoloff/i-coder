@@ -1,5 +1,12 @@
 import type { ModelRequestSettings } from '../types';
 import { normalizeModelRequest } from '../llm/model-request';
+import { isDesktop } from '../platform/detect';
+import {
+  desktopHandleDelete,
+  desktopHandleGet,
+  desktopHandleSet,
+  localStoreReady,
+} from '../platform/local-store';
 
 export const DB_NAME = 'ai-coder';
 const STORE = 'handles';
@@ -75,6 +82,62 @@ export function openDb(): Promise<IDBDatabase> {
   });
 }
 
+async function idbHandleGet(key: string): Promise<unknown> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE, 'readonly');
+    const req = tx.objectStore(STORE).get(key);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function idbHandlePut(key: string, value: unknown): Promise<void> {
+  const db = await openDb();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE, 'readwrite');
+    tx.objectStore(STORE).put(value, key);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+async function idbHandleDelete(...keys: string[]): Promise<void> {
+  const db = await openDb();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE, 'readwrite');
+    const store = tx.objectStore(STORE);
+    for (const key of keys) store.delete(key);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+function desktopHandlesActive(): boolean {
+  return isDesktop() && localStoreReady();
+}
+
+async function handlesGet(key: string): Promise<unknown> {
+  if (desktopHandlesActive()) return desktopHandleGet(key);
+  return idbHandleGet(key);
+}
+
+async function handlesPut(key: string, value: unknown): Promise<void> {
+  if (desktopHandlesActive()) {
+    await desktopHandleSet(key, value);
+    return;
+  }
+  await idbHandlePut(key, value);
+}
+
+async function handlesDelete(...keys: string[]): Promise<void> {
+  if (desktopHandlesActive()) {
+    for (const key of keys) await desktopHandleDelete(key);
+    return;
+  }
+  await idbHandleDelete(...keys);
+}
+
 export async function saveRootHandle(handle: FileSystemDirectoryHandle): Promise<void> {
   const db = await openDb();
   await new Promise<void>((resolve, reject) => {
@@ -96,23 +159,12 @@ export async function loadRootHandle(): Promise<FileSystemDirectoryHandle | null
 }
 
 export async function saveRootProjectId(projectId: string): Promise<void> {
-  const db = await openDb();
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(STORE, 'readwrite');
-    tx.objectStore(STORE).put(projectId, ROOT_PROJECT_ID_KEY);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
+  await handlesPut(ROOT_PROJECT_ID_KEY, projectId);
 }
 
 export async function loadRootProjectId(): Promise<string | null> {
-  const db = await openDb();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE, 'readonly');
-    const req = tx.objectStore(STORE).get(ROOT_PROJECT_ID_KEY);
-    req.onsuccess = () => resolve(typeof req.result === 'string' && req.result ? req.result : null);
-    req.onerror = () => reject(req.error);
-  });
+  const value = await handlesGet(ROOT_PROJECT_ID_KEY);
+  return typeof value === 'string' && value ? value : null;
 }
 
 /** Id stored beside the root handle, or a new one when this folder has none yet. */
@@ -123,120 +175,54 @@ export async function rootProjectIdForOpen(preferred?: string): Promise<string> 
 }
 
 export async function saveRootPath(path: string): Promise<void> {
-  const db = await openDb();
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(STORE, 'readwrite');
-    tx.objectStore(STORE).put(path, ROOT_PATH_KEY);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
+  await handlesPut(ROOT_PATH_KEY, path);
 }
 
 export async function loadRootPath(): Promise<string | null> {
-  const db = await openDb();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE, 'readonly');
-    const req = tx.objectStore(STORE).get(ROOT_PATH_KEY);
-    req.onsuccess = () => resolve(typeof req.result === 'string' && req.result ? req.result : null);
-    req.onerror = () => reject(req.error);
-  });
+  const value = await handlesGet(ROOT_PATH_KEY);
+  return typeof value === 'string' && value ? value : null;
 }
 
 export async function clearRootPath(): Promise<void> {
-  const db = await openDb();
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(STORE, 'readwrite');
-    tx.objectStore(STORE).delete(ROOT_PATH_KEY);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
+  await handlesDelete(ROOT_PATH_KEY);
 }
 
 export async function clearRootHandle(): Promise<void> {
-  const db = await openDb();
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(STORE, 'readwrite');
-    const store = tx.objectStore(STORE);
-    store.delete(ROOT_KEY);
-    store.delete(ROOT_PROJECT_ID_KEY);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
+  await idbHandleDelete(ROOT_KEY);
+  await handlesDelete(ROOT_PROJECT_ID_KEY);
 }
 
 export async function saveCloudLink(link: CloudLinkRecord | null): Promise<void> {
-  const db = await openDb();
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(STORE, 'readwrite');
-    if (link) tx.objectStore(STORE).put(link, CLOUD_LINK_KEY);
-    else tx.objectStore(STORE).delete(CLOUD_LINK_KEY);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
+  if (link) await handlesPut(CLOUD_LINK_KEY, link);
+  else await handlesDelete(CLOUD_LINK_KEY);
 }
 
 export async function loadCloudLink(): Promise<CloudLinkRecord | null> {
-  const db = await openDb();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE, 'readonly');
-    const req = tx.objectStore(STORE).get(CLOUD_LINK_KEY);
-    req.onsuccess = () => {
-      const v = req.result as CloudLinkRecord | undefined;
-      if (v && typeof v.projectId === 'string' && typeof v.name === 'string') resolve(v);
-      else resolve(null);
-    };
-    req.onerror = () => reject(req.error);
-  });
+  const v = (await handlesGet(CLOUD_LINK_KEY)) as CloudLinkRecord | undefined;
+  if (v && typeof v.projectId === 'string' && typeof v.name === 'string') return v;
+  return null;
 }
 
 export async function saveLastCloudSession(session: CloudLinkRecord | null): Promise<void> {
-  const db = await openDb();
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(STORE, 'readwrite');
-    if (session) tx.objectStore(STORE).put(session, LAST_CLOUD_SESSION_KEY);
-    else tx.objectStore(STORE).delete(LAST_CLOUD_SESSION_KEY);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
+  if (session) await handlesPut(LAST_CLOUD_SESSION_KEY, session);
+  else await handlesDelete(LAST_CLOUD_SESSION_KEY);
 }
 
 export async function loadLastCloudSession(): Promise<CloudLinkRecord | null> {
-  const db = await openDb();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE, 'readonly');
-    const req = tx.objectStore(STORE).get(LAST_CLOUD_SESSION_KEY);
-    req.onsuccess = () => {
-      const v = req.result as CloudLinkRecord | undefined;
-      if (v && typeof v.projectId === 'string' && typeof v.name === 'string') resolve(v);
-      else resolve(null);
-    };
-    req.onerror = () => reject(req.error);
-  });
+  const v = (await handlesGet(LAST_CLOUD_SESSION_KEY)) as CloudLinkRecord | undefined;
+  if (v && typeof v.projectId === 'string' && typeof v.name === 'string') return v;
+  return null;
 }
 
 export async function saveLastMemorySession(session: MemorySessionRecord | null): Promise<void> {
-  const db = await openDb();
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(STORE, 'readwrite');
-    if (session) tx.objectStore(STORE).put(session, LAST_MEMORY_SESSION_KEY);
-    else tx.objectStore(STORE).delete(LAST_MEMORY_SESSION_KEY);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
+  if (session) await handlesPut(LAST_MEMORY_SESSION_KEY, session);
+  else await handlesDelete(LAST_MEMORY_SESSION_KEY);
 }
 
 export async function loadLastMemorySession(): Promise<MemorySessionRecord | null> {
-  const db = await openDb();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE, 'readonly');
-    const req = tx.objectStore(STORE).get(LAST_MEMORY_SESSION_KEY);
-    req.onsuccess = () => {
-      const v = req.result as MemorySessionRecord | undefined;
-      if (v && typeof v.tempId === 'string' && v.tempId && typeof v.name === 'string') resolve(v);
-      else resolve(null);
-    };
-    req.onerror = () => reject(req.error);
-  });
+  const v = (await handlesGet(LAST_MEMORY_SESSION_KEY)) as MemorySessionRecord | undefined;
+  if (v && typeof v.tempId === 'string' && v.tempId && typeof v.name === 'string') return v;
+  return null;
 }
 
 function createLocalProjectId(): string {
@@ -281,13 +267,7 @@ function normalizeRecent(raw: unknown): {
 }
 
 export async function loadRecentProjects(): Promise<RecentProjectRecord[]> {
-  const db = await openDb();
-  const raw = await new Promise<unknown>((resolve, reject) => {
-    const tx = db.transaction(STORE, 'readonly');
-    const req = tx.objectStore(STORE).get(RECENT_KEY);
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
+  const raw = await handlesGet(RECENT_KEY);
   const { projects, migrated } = normalizeRecent(raw);
   if (migrated) await saveRecentProjects(projects);
   return projects;
@@ -315,13 +295,16 @@ export function sameDirectoryEntry(
 }
 
 async function saveRecentProjects(list: RecentProjectRecord[]): Promise<void> {
-  const db = await openDb();
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(STORE, 'readwrite');
-    tx.objectStore(STORE).put(list.slice(0, MAX_RECENT_PROJECTS), RECENT_KEY);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
+  await handlesPut(RECENT_KEY, list.slice(0, MAX_RECENT_PROJECTS));
+}
+
+/** Drop one project from the recent list. Does not delete the project itself. */
+export async function forgetRecentProject(
+  kind: RecentProjectRecord['kind'],
+  projectId: string,
+): Promise<void> {
+  const cur = await loadRecentProjects();
+  await saveRecentProjects(cur.filter((item) => !(item.kind === kind && item.projectId === projectId)));
 }
 
 export async function rememberRecentProject(
@@ -477,23 +460,11 @@ export async function ensurePermission(
 }
 
 export async function loadHandleValue(key: string): Promise<unknown> {
-  const db = await openDb();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE, 'readonly');
-    const req = tx.objectStore(STORE).get(key);
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
+  return handlesGet(key);
 }
 
 export async function saveHandleValue(key: string, value: unknown): Promise<void> {
-  const db = await openDb();
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(STORE, 'readwrite');
-    tx.objectStore(STORE).put(value, key);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
+  await handlesPut(key, value);
 }
 
 function projectMessagesKey(projectKey: string): string {
@@ -507,60 +478,26 @@ function projectModelRequestKey(projectKey: string): string {
 export async function loadProjectModelRequest(
   projectKey: string,
 ): Promise<ModelRequestSettings | null> {
-  const db = await openDb();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE, 'readonly');
-    const req = tx.objectStore(STORE).get(projectModelRequestKey(projectKey));
-    req.onsuccess = () => {
-      const value = req.result;
-      resolve(value == null ? null : normalizeModelRequest(value));
-    };
-    req.onerror = () => reject(req.error);
-  });
+  const value = await handlesGet(projectModelRequestKey(projectKey));
+  return value == null ? null : normalizeModelRequest(value);
 }
 
 export async function saveProjectModelRequest(
   projectKey: string,
   value: ModelRequestSettings,
 ): Promise<void> {
-  const db = await openDb();
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(STORE, 'readwrite');
-    tx.objectStore(STORE).put(value, projectModelRequestKey(projectKey));
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
+  await handlesPut(projectModelRequestKey(projectKey), value);
 }
 
 export async function loadProjectMessages(projectKey: string): Promise<unknown | null> {
-  const db = await openDb();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE, 'readonly');
-    const req = tx.objectStore(STORE).get(projectMessagesKey(projectKey));
-    req.onsuccess = () => {
-      const value = req.result;
-      resolve(value == null ? null : value);
-    };
-    req.onerror = () => reject(req.error);
-  });
+  const value = await handlesGet(projectMessagesKey(projectKey));
+  return value == null ? null : value;
 }
 
 export async function saveProjectMessages(projectKey: string, value: unknown): Promise<void> {
-  const db = await openDb();
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(STORE, 'readwrite');
-    tx.objectStore(STORE).put(value, projectMessagesKey(projectKey));
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
+  await handlesPut(projectMessagesKey(projectKey), value);
 }
 
 export async function deleteProjectMessages(projectKey: string): Promise<void> {
-  const db = await openDb();
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(STORE, 'readwrite');
-    tx.objectStore(STORE).delete(projectMessagesKey(projectKey));
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
+  await handlesDelete(projectMessagesKey(projectKey));
 }

@@ -1,5 +1,6 @@
 import { get, writable } from 'svelte/store';
 import type { PersistedPlan, PlanStatus, PlanTaskProgress } from '../types';
+import { storageGet, storageSet } from '../platform/local-store';
 import { currentProjectKey } from './project-history';
 
 export const PLAN_ARCHIVE_MAX = 5;
@@ -82,7 +83,7 @@ function normalizeEntry(raw: unknown): PlanArchiveEntry | null {
 
 function readEntries(projectKey: string): PlanArchiveEntry[] {
   try {
-    const raw = localStorage.getItem(storageKey(projectKey));
+    const raw = storageGet(storageKey(projectKey));
     if (!raw) return [];
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed)) return [];
@@ -94,7 +95,7 @@ function readEntries(projectKey: string): PlanArchiveEntry[] {
 
 function writeEntries(projectKey: string, entries: PlanArchiveEntry[]) {
   try {
-    localStorage.setItem(storageKey(projectKey), JSON.stringify(entries));
+    storageSet(storageKey(projectKey), JSON.stringify(entries));
   } catch (error) {
     console.warn('[plan-archive] save failed', error);
   }

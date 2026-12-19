@@ -21,6 +21,8 @@ export type EmptyContextOpts = {
   httpClient?: { path: string; line: number | null } | null;
   /** When set, the prefix is the database prompt only. The IDE snapshot is not part of this chat. */
   dbClient?: { name: string; engine: string; database: string; table?: string | null } | null;
+  /** Automation-script chat: same overlay and live form snapshot as the run. */
+  automationScript?: { formKey: string } | null;
   /** Same file protocol the live system prompt uses, so the cached prefix matches. */
   fileProtocol?: FileEditMode;
   /** Same web-tool flag the live system prompt uses. */
@@ -49,6 +51,7 @@ export function emptyContextParts(opts: EmptyContextOpts): { system: string; sna
     explainDiff: opts.explainDiff,
     httpClient: opts.httpClient,
     dbClient: opts.dbClient,
+    automationScript: opts.automationScript,
     fileProtocol: opts.fileProtocol,
     webTools: opts.webTools,
     mcpTools: opts.mcpTools,

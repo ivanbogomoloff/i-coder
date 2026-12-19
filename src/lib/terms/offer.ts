@@ -1,3 +1,5 @@
+import { storageGet, storageRemove, storageSet } from '../platform/local-store';
+
 const PENDING_OFFER_KEY = 'ai-context:pending-offer-accept';
 const PENDING_LLM_TRANSFER_KEY = 'ai-context:pending-llm-transfer';
 
@@ -28,7 +30,7 @@ export async function fetchOfferVersion(): Promise<string> {
 
 export function markPendingOfferAccept(version: string): void {
   try {
-    localStorage.setItem(PENDING_OFFER_KEY, version);
+    storageSet(PENDING_OFFER_KEY, version);
   } catch {
     /* ignore */
   }
@@ -36,8 +38,8 @@ export function markPendingOfferAccept(version: string): void {
 
 export function takePendingOfferAccept(): string | null {
   try {
-    const v = localStorage.getItem(PENDING_OFFER_KEY)?.trim() || null;
-    if (v) localStorage.removeItem(PENDING_OFFER_KEY);
+    const v = storageGet(PENDING_OFFER_KEY)?.trim() || null;
+    if (v) storageRemove(PENDING_OFFER_KEY);
     return v;
   } catch {
     return null;
@@ -46,7 +48,7 @@ export function takePendingOfferAccept(): string | null {
 
 export function markPendingLlmTransfer(accepted: boolean): void {
   try {
-    localStorage.setItem(PENDING_LLM_TRANSFER_KEY, accepted ? '1' : '0');
+    storageSet(PENDING_LLM_TRANSFER_KEY, accepted ? '1' : '0');
   } catch {
     /* ignore */
   }
@@ -54,9 +56,9 @@ export function markPendingLlmTransfer(accepted: boolean): void {
 
 export function takePendingLlmTransfer(): boolean {
   try {
-    const v = localStorage.getItem(PENDING_LLM_TRANSFER_KEY);
+    const v = storageGet(PENDING_LLM_TRANSFER_KEY);
     if (v == null) return false;
-    localStorage.removeItem(PENDING_LLM_TRANSFER_KEY);
+    storageRemove(PENDING_LLM_TRANSFER_KEY);
     return v === '1';
   } catch {
     return false;

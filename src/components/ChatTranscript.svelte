@@ -270,6 +270,8 @@
         return $t('chat.tool.createFile');
       case 'edit_file':
         return $t('chat.tool.editFile');
+      case 'edit_script':
+        return $t('chat.tool.editScript');
       case 'list_directory':
       case 'list_dir':
         return $t('chat.tool.listDirectory');
@@ -440,6 +442,7 @@
   function actionIcon(name: string) {
     switch (name) {
       case 'edit_file':
+      case 'edit_script':
       case 'write_file':
       case 'apply_patch':
         return Pencil;

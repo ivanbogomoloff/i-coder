@@ -1577,3 +1577,101 @@ describe('switch_mode', () => {
     expect(early[0]?.content).toContain('switch_mode');
   });
 });
+
+describe('edit_script', () => {
+  it('parses a whole-script body and SEARCH/REPLACE hunks', () => {
+    const whole = parseXmlActions('<edit_script>\nreturn 1;\n</edit_script>', { automationScript: true });
+    expect(whole.parseErrors).toEqual([]);
+    expect(whole.actions).toEqual([{ type: 'edit_script', body: 'return 1;', hunks: [] }]);
+
+    const hunks = parseXmlActions(
+      `<edit_script>
+<<<<<<< SEARCH
+old
+=======
+new
+>>>>>>> REPLACE
+</edit_script>`,
+      { automationScript: true },
+    );
+    expect(hunks.parseErrors).toEqual([]);
+    expect(hunks.actions[0]).toMatchObject({
+      type: 'edit_script',
+      hunks: [{ search: 'old', replace: 'new' }],
+    });
+  });
+
+  it('refuses create_file in an automation script chat and names edit_script', () => {
+    const parsed = parseXmlActions('<create_file path="a.js">x</create_file>', { automationScript: true });
+    expect(parsed.actions).toEqual([]);
+    expect(parsed.parseErrors[0]?.content).toContain('<edit_script>');
+    const edit = parseXmlActions(
+      `<edit_file path="a.js">
+<<<<<<< SEARCH
+a
+=======
+b
+>>>>>>> REPLACE
+</edit_file>`,
+      { automationScript: true },
+    );
+    expect(edit.actions).toEqual([]);
+    expect(edit.parseErrors[0]?.content).toContain('<edit_script>');
+  });
+
+  it('refuses edit_script outside an automation script chat', () => {
+    const parsed = parseXmlActions('<edit_script>return 1;</edit_script>');
+    expect(parsed.actions).toEqual([]);
+    expect(parsed.parseErrors[0]?.content).toContain('automation script chat');
+  });
+
+  it('writes the open form buffer and refuses when the form is closed', async () => {
+    const { publishAutomationScriptBuffer, clearAutomationScriptBuffer, readAutomationScriptBuffer } =
+      await import('../automation/script-chat');
+    publishAutomationScriptBuffer({
+      formKey: 'script-1',
+      script: '',
+      lang: 'js',
+      name: 'Demo',
+      target: '',
+      scope: 'off',
+      params: [],
+      extensions: '',
+      showInEditor: false,
+      button: false,
+    });
+    const ctx = {
+      fs: { exists: async () => false, readFile: async () => '', writeFile: async () => {} } as any,
+      mode: 'agent' as const,
+      onFsChanged: async () => {},
+      confirmDangerous: async () => true,
+      automationScript: { formKey: 'script-1' },
+    };
+    const filled = await executeXmlActions(
+      [{ type: 'edit_script', body: 'return currentDir;', hunks: [] }],
+      ctx,
+    );
+    expect(filled[0]?.content).toContain('Updated the automation script');
+    expect(readAutomationScriptBuffer()?.script).toBe('return currentDir;');
+
+    const edited = await executeXmlActions(
+      [
+        {
+          type: 'edit_script',
+          body: '<<<<<<< SEARCH\ncurrentDir\n=======\ncurrentFile\n>>>>>>> REPLACE',
+          hunks: [{ search: 'currentDir', replace: 'currentFile' }],
+        },
+      ],
+      ctx,
+    );
+    expect(edited[0]?.content).toContain('Updated the automation script');
+    expect(readAutomationScriptBuffer()?.script).toBe('return currentFile;');
+
+    clearAutomationScriptBuffer();
+    const closed = await executeXmlActions(
+      [{ type: 'edit_script', body: 'return 1;', hunks: [] }],
+      ctx,
+    );
+    expect(closed[0]?.content).toContain('form is closed');
+  });
+});

@@ -17,6 +17,7 @@ import {
   loadRecentProjects,
   loadRootHandle,
   loadRootPath,
+  forgetRecentProject as forgetRecentProjectRecord,
   rememberRecentCloudProject,
   rememberRecentNativeProject,
   rememberRecentProject,
@@ -1077,6 +1078,10 @@ export async function closeProject(): Promise<void> {
   void import('../search/project-search').then((m) => m.stopProjectSearch());
   void import('../treesitter/service').then((m) => m.stopTreeSitter());
   void import('../editor/jump-history').then((m) => m.clearJumpHistory());
+}
+
+export async function forgetRecentProject(project: RecentProject): Promise<void> {
+  await forgetRecentProjectRecord(project.kind, project.projectId);
 }
 
 export async function listRecentProjects(): Promise<RecentProject[]> {

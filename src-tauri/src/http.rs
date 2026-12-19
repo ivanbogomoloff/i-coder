@@ -26,6 +26,18 @@ struct CookieJar {
     cookies: Vec<StoredCookie>,
 }
 
+fn restrict_cookie_file(path: &std::path::Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+    }
+}
+
 impl CookieJar {
     fn load(path: &std::path::Path) -> Self {
         let Ok(text) = std::fs::read_to_string(path) else {
@@ -39,9 +51,23 @@ impl CookieJar {
         let file = CookieFile {
             cookies: self.cookies.clone(),
         };
-        if let Ok(text) = serde_json::to_string(&file) {
-            let _ = std::fs::write(path, text);
+        let Ok(text) = serde_json::to_string(&file) else {
+            return;
+        };
+        let tmp = path.with_extension("json.tmp");
+        if std::fs::write(&tmp, text).is_err() {
+            return;
         }
+        restrict_cookie_file(&tmp);
+        #[cfg(windows)]
+        {
+            let _ = std::fs::remove_file(path);
+        }
+        if std::fs::rename(&tmp, path).is_err() {
+            let _ = std::fs::remove_file(&tmp);
+            return;
+        }
+        restrict_cookie_file(path);
     }
 
     fn header_for(&mut self, url: &reqwest::Url) -> Option<String> {
@@ -780,6 +806,42 @@ mod tests {
         let mut jar = CookieJar { cookies };
         let header = jar.header_for(&reqwest::Url::parse("http://localhost:8787/api/auth/me").unwrap());
         assert_eq!(header.as_deref(), Some("icoder_session=abc"));
+    }
+
+    #[test]
+    fn cookie_file_is_replaced_atomically_and_private() {
+        let dir = std::env::temp_dir().join(format!(
+            "icoder-cookies-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("http-cookies.json");
+        let jar = CookieJar {
+            cookies: vec![StoredCookie {
+                host: "i-coder.ru".into(),
+                name: "icoder_session".into(),
+                value: "tok".into(),
+                secure: true,
+                path: "/".into(),
+                expires_unix: None,
+            }],
+        };
+        jar.save(&path);
+        assert!(path.exists());
+        assert!(!path.with_extension("json.tmp").exists());
+        let loaded = CookieJar::load(&path);
+        assert_eq!(loaded.cookies.len(), 1);
+        assert_eq!(loaded.cookies[0].value, "tok");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn decode_chunked(raw: &[u8]) -> Vec<u8> {
