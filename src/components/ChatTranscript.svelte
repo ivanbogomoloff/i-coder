@@ -68,9 +68,11 @@
   import ChatMessage from './ChatMessage.svelte';
   import ChatPaywallMessage from './ChatPaywallMessage.svelte';
   import ChatActivityBubble from './ChatActivityBubble.svelte';
+  import ContextMenu, { type MenuItem } from './ContextMenu.svelte';
   import {
     actionLang,
     commandOutput,
+    commandStillRunning,
     commandText,
     editPreview,
     needsBubbleExpand,
@@ -678,17 +680,105 @@
       reportToastError(onToast, e);
     }
   }
+
+  function transcriptMessages(): ChatMsg[] {
+    const out: ChatMsg[] = [];
+    const seen = new Set<string>();
+    for (const group of displayGroups) {
+      const chunk = group.type === 'answer' ? group.messages : [group.message];
+      for (const message of chunk) {
+        if (seen.has(message.id)) continue;
+        seen.add(message.id);
+        out.push(message);
+      }
+    }
+    for (const message of liveTurnMessages) {
+      if (seen.has(message.id)) continue;
+      seen.add(message.id);
+      out.push(message);
+    }
+    return out;
+  }
+
+  /** Later poll results belong to the command that is still running. */
+  function resolvedCommandResult(result?: ChatMsg): ChatMsg | undefined {
+    if (!result) return result;
+    let latest = result;
+    let seen = false;
+    for (const message of transcriptMessages()) {
+      if (!seen) {
+        if (message.id === result.id) seen = true;
+        continue;
+      }
+      if (message.role === 'tool' && message.toolName === 'run_command') return latest;
+      if (message.role === 'tool' && message.toolName === 'poll_command') latest = message;
+    }
+    return latest;
+  }
+
+  let exploreMenuOpen = $state(false);
+  let exploreMenuX = $state(0);
+  let exploreMenuY = $state(0);
+  let exploreMenuSelected = $state('');
+  let exploreMenuAll = $state('');
+
+  function openExploreMenu(event: MouseEvent, block: HTMLElement) {
+    event.preventDefault();
+    event.stopPropagation();
+    exploreMenuSelected = window.getSelection()?.toString() ?? '';
+    exploreMenuAll = block.innerText ?? '';
+    exploreMenuX = event.clientX;
+    exploreMenuY = event.clientY;
+    exploreMenuOpen = true;
+  }
+
+  async function copyExploreText(text: string) {
+    exploreMenuOpen = false;
+    if (!text.trim()) {
+      onToast($t('chat.toast.nothingToCopy'));
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      onToast($t('chat.toast.messageCopied'));
+    } catch (e) {
+      reportToastError(onToast, e);
+    }
+  }
+
+  const exploreMenuItems = $derived.by((): MenuItem[] => [
+    {
+      id: 'copy-selected',
+      label: $t('chat.action.copy'),
+      disabled: !exploreMenuSelected.trim(),
+      onclick: () => void copyExploreText(exploreMenuSelected),
+    },
+    {
+      id: 'copy-all',
+      label: $t('chat.activity.copyAll'),
+      disabled: !exploreMenuAll.trim(),
+      onclick: () => void copyExploreText(exploreMenuAll),
+    },
+  ]);
 </script>
 
 <div class="transcript">
+  <ContextMenu
+    open={exploreMenuOpen}
+    x={exploreMenuX}
+    y={exploreMenuY}
+    items={exploreMenuItems}
+    onClose={() => (exploreMenuOpen = false)}
+  />
     {#snippet activityGroupList(groups: ActivityGroup[], turnId: string, listKey: string, defaultOpen: boolean, keepExploreErrors = false, thoughts: string[] = [])}
       <div class="activity-groups">
         {#if thoughts.length && !groups.some((group) => group.kind === 'explore')}
           {@const detailsKey = `${listKey}:explore`}
           <details
-            class="activity-group"
+            class="activity-group explore-copy"
             open={activityDetailsOpen(detailsKey, defaultOpen)}
             ontoggle={(e) => onActivityDetailsToggle(detailsKey, e, defaultOpen)}
+            oncontextmenu={(e) => openExploreMenu(e, e.currentTarget as HTMLElement)}
           >
             <summary>{$t('chat.activity.group.explore')} · {thoughts.length}</summary>
             {#each thoughts as body, i (`${listKey}:thought:${i}`)}
@@ -704,13 +794,18 @@
             if (!keepExploreErrors && group.kind === 'explore' && isExploreError(block.result?.content)) {
               return false;
             }
+            if (block.seg?.name === 'poll_command') return false;
             return true;
           })}
           {#if visibleBlocks.length || groupThoughts.length}
           <details
             class="activity-group"
+            class:explore-copy={group.kind === 'explore'}
             open={activityDetailsOpen(detailsKey, defaultOpen)}
             ontoggle={(e) => onActivityDetailsToggle(detailsKey, e, defaultOpen)}
+            oncontextmenu={group.kind === 'explore'
+              ? (e) => openExploreMenu(e, e.currentTarget as HTMLElement)
+              : undefined}
           >
             <summary>{group.label} · {visibleBlocks.length + groupThoughts.length}</summary>
             {#each groupThoughts as body, i (`${listKey}:thought:${i}`)}
@@ -757,13 +852,16 @@
                   />
                 {:else if seg.name === 'run_command'}
                   {@const command = commandText(seg)}
-                  {@const output = commandOutput(block.result?.content)}
+                  {@const commandResult = resolvedCommandResult(block.result)}
+                  {@const running = commandStillRunning(commandResult?.content)}
+                  {@const output = commandOutput(commandResult?.content)}
                   <ChatActivityBubble
                     title={$t('chat.tool.runCommand')}
                     titleHint={command}
                     code={command}
                     language="bash"
                     {output}
+                    status={running ? $t('chat.activity.commandRunning') : ''}
                     canExpand={needsBubbleExpand([command, output])}
                     headerActionLabel={$t('chat.activity.openInTerminal')}
                     onHeaderAction={
@@ -772,6 +870,28 @@
                         : undefined
                     }
                   />
+                {:else if DIR_REVEAL_ACTIONS.has(seg.name)}
+                  {@const listing = block.result?.content?.trim() ?? ''}
+                  <div class="explore-dir">
+                    <button
+                      class="file-action-row flat explore-dir-row"
+                      type="button"
+                      onclick={() => {
+                        if (seg.path && seg.path !== './') void revealTreePath(seg.path);
+                      }}
+                    >
+                      <span class="action-icon" title={$t('chat.activity.listDirectory')}>
+                        <Folder size={14} />
+                      </span>
+                      <span class="explore-dir-label">{$t('chat.activity.listDirectory')}</span>
+                      {#if seg.path}
+                        <span class="action-path plain">{seg.path}</span>
+                      {/if}
+                    </button>
+                    {#if listing}
+                      <pre class="explore-dir-list">{listing}</pre>
+                    {/if}
+                  </div>
                 {:else}
                   {@const sql = seg.name === 'db' ? dbQueryText(seg.attrs, seg.body) : ''}
                   {@const payload = otherActionText(seg, block.result)}
@@ -1539,6 +1659,33 @@
 
   .file-action-row.flat:hover {
     background: color-mix(in srgb, var(--fg) 8%, transparent);
+  }
+
+  .explore-dir {
+    margin: 0.15rem 0 0;
+  }
+
+  .explore-dir-row {
+    width: 100%;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .explore-dir-label {
+    flex-shrink: 0;
+    color: var(--fg);
+  }
+
+  .explore-dir-list {
+    margin: 0.15rem 0 0.2rem 1.4rem;
+    white-space: pre-wrap;
+    word-break: break-word;
+    font: inherit;
+    color: var(--fg-muted);
   }
 
   .action-icon {

@@ -135,13 +135,18 @@ export function capabilitiesBadgeCount(model: BadgeModel): number {
   }
   if (model.agentStepLimit != null && model.agentStepLimit !== 12) count += 1;
   if (model.nudgeLimit != null && model.nudgeLimit !== 2) count += 1;
+  return count;
+}
+
+/** Non-default reply language on the «Основное» tab. */
+export function mainBadgeCount(model: Pick<LlmModel, 'replyLanguage'>): number {
   if (
     (model.replyLanguage === 'en' || model.replyLanguage === 'ru') &&
     model.replyLanguage !== getDefaultLocale()
   ) {
-    count += 1;
+    return 1;
   }
-  return count;
+  return 0;
 }
 
 /** How many network overrides the «Сеть и HTTP» tab should badge. */
@@ -162,6 +167,7 @@ export function networkBadgeCount(
 }
 
 export function modelFormTabBadge(tab: ModelFormTab, model: BadgeModel): number {
+  if (tab === 'main') return mainBadgeCount(model);
   if (tab === 'capabilities') return capabilitiesBadgeCount(model);
   if (tab === 'network') return networkBadgeCount(model);
   return 0;

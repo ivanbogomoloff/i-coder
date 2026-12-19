@@ -4,7 +4,7 @@ import type { ChatMode, LlmModel } from '../types';
 import { apiKeyTokenBalance } from './icoder-balance';
 import { createIcoderLiteBuiltinModel, createIcoderProBuiltinModel } from '../types';
 import { resetCachedPrefixForTests, setCachedPrefixTokens, isCachedPrefixSessionWarm } from './cached-prefix';
-import { resetLlmSessionIdForTests } from './session';
+import { LLM_APP_TITLE, LLM_APP_TITLE_HEADER, resetLlmSessionIdForTests } from './session';
 
 const proxyFetch = vi.hoisted(() =>
   vi.fn(async () => new Response('{}', { status: 200 })),
@@ -133,6 +133,7 @@ describe('createProxyModel', () => {
     const headers = new Headers(init.headers);
     expect(headers.get('X-ICoder-Tariff')).toBe('lite');
     expect(headers.get('X-ICoder-Mode')).toBe('plan');
+    expect(headers.get(LLM_APP_TITLE_HEADER)).toBe(LLM_APP_TITLE);
     expect(init.credentials).toBe('include');
   });
 
@@ -155,6 +156,7 @@ describe('createProxyModel', () => {
     const [, , init] = proxyFetch.mock.calls[0] as [string, string, RequestInit];
     expect(JSON.parse(String(init.body)).model).toBe('');
     expect(new Headers(init.headers).get('X-ICoder-Tariff')).toBe('pro');
+    expect(new Headers(init.headers).get(LLM_APP_TITLE_HEADER)).toBe(LLM_APP_TITLE);
   });
 
   it('forwards Ask, Plan, and Agent modes through the same i-coder transport', async () => {
@@ -285,6 +287,7 @@ describe('createProxyModel', () => {
     expect(JSON.parse(String(init.body)).model).toBe('gpt-4o');
     expect(new Headers(init.headers).get('X-ICoder-Tariff')).toBeNull();
     expect(new Headers(init.headers).get('X-ICoder-Cached-Prefix-Tokens')).toBeNull();
+    expect(new Headers(init.headers).get(LLM_APP_TITLE_HEADER)).toBe(LLM_APP_TITLE);
   });
 
   it('applies model headers and payload extras', async () => {

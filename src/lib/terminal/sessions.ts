@@ -402,9 +402,15 @@ export function attachTerminal(
  * Returns the agent session for `cwd`, creating it on first use. Agent commands run in the
  * background: a hidden panel stays hidden. When the panel is already visible, the agent tab is selected.
  */
-export async function ensureAgentTerminal(cwd: string): Promise<string> {
+/** Existing agent PTY for this folder. Does not open a terminal. */
+export function findAgentTerminalId(cwd: string): string | null {
   const existing = get(terminalTabs).find((t) => t.kind === 'agent' && t.cwd === cwd && runtimes.has(t.id));
-  const id = existing ? existing.id : await openTerminal({ kind: 'agent', cwd, title: tr('modules.terminal.agent') });
+  return existing?.id ?? null;
+}
+
+export async function ensureAgentTerminal(cwd: string): Promise<string> {
+  const existing = findAgentTerminalId(cwd);
+  const id = existing ? existing : await openTerminal({ kind: 'agent', cwd, title: tr('modules.terminal.agent') });
   if (get(ui).terminalVisible) activeTerminalId.set(id);
   return id;
 }

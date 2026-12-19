@@ -12,7 +12,7 @@ import {
 } from '../types';
 import { mergePayloadIntoBody, resolveModelHeaders } from './extra';
 import { fetchWithModelRatePolicy } from './rate-policy';
-import { llmCacheHeaders } from './session';
+import { LLM_APP_TITLE, LLM_APP_TITLE_HEADER, llmCacheHeaders } from './session';
 
 function resolveProxyUrl(model: LlmModel): string {
   return (model.proxyUrl ?? '').trim() || defaultProxyUrlFor(model.provider);
@@ -470,6 +470,7 @@ export async function proxyFetch(
 ): Promise<Response> {
   const credentials = init.credentials ?? 'omit';
   const headers = sanitizeBrowserFetchHeaders(new Headers(init.headers || {}));
+  headers.set(LLM_APP_TITLE_HEADER, LLM_APP_TITLE);
 
   // Empty proxy → direct request (local Ollama etc.)
   if (!proxyUrl.trim()) {

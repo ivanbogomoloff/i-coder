@@ -3,6 +3,10 @@ import { providerNeedsSessionId } from '../types';
 
 const SESSION_KEY = 'ai-context:llm-session-id';
 
+/** App title sent on every outbound request to an AI model. */
+export const LLM_APP_TITLE_HEADER = 'X-Title';
+export const LLM_APP_TITLE = 'aI Coder';
+
 let memorySessionId: string | null = null;
 
 function readSessionStore(): string | null {

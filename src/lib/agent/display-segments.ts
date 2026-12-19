@@ -19,7 +19,7 @@ export type DisplaySegment =
   | { kind: 'text'; body: string };
 
 const TAG_NAMES =
-  'thought|create_file|edit_file|edit_script|read_file|search_code|list_directory|delete_directory|delete_file|rename_file|http_request|db|web_search|fetch_page_text|use_mcp_tool|browser_navigate|browser_snapshot|browser_click|browser_type|browser_key|browser_scroll|switch_mode|start_stage|complete_stage|done|context_tag';
+  'thought|create_file|edit_file|edit_script|read_file|search_code|list_directory|delete_directory|delete_file|rename_file|http_request|db|web_search|fetch_page_text|use_mcp_tool|browser_navigate|browser_snapshot|browser_click|browser_type|browser_key|browser_scroll|switch_mode|poll_command|start_stage|complete_stage|done|context_tag';
 
 /** A line that is only a protocol closing tag. The paired or self-closing tag was already consumed. */
 const ORPHAN_CLOSE_LINE = new RegExp(

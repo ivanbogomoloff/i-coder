@@ -303,7 +303,9 @@ describe('terminal mode prompt and snapshot', () => {
   it('documents the tool_response format and the refusal rule', () => {
     expect(XML_TERMINAL_SYSTEM_PROMPT_EN).toContain('# TOOL RESPONSE');
     expect(XML_TERMINAL_SYSTEM_PROMPT_EN).toContain('<tool_response>');
-    expect(XML_TERMINAL_SYSTEM_PROMPT_EN).toContain('exit_code 124');
+    expect(XML_TERMINAL_SYSTEM_PROMPT_EN).toContain('<poll_command/>');
+    expect(XML_TERMINAL_SYSTEM_PROMPT_EN).toContain('<status>running</status>');
+    expect(XML_TERMINAL_SYSTEM_PROMPT_EN).not.toContain('exit_code 124');
     expect(XML_TERMINAL_SYSTEM_PROMPT_EN).toContain('exit_code 130');
     expect(XML_TERMINAL_SYSTEM_PROMPT_EN).toContain('exit_code 2');
     expect(XML_TERMINAL_SYSTEM_PROMPT_EN).toContain('bash -n');

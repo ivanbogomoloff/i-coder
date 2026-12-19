@@ -5,6 +5,7 @@ import {
   createIcoderProBuiltinModel,
   type LlmModel,
 } from '../types';
+import { LLM_APP_TITLE, LLM_APP_TITLE_HEADER } from '../llm/session';
 import {
   buildEmbedSpec,
   defaultModelForRole,
@@ -132,5 +133,17 @@ describe('buildEmbedSpec desktop header', () => {
     expect(buildEmbedSpec(lite, '/embeddings', 'X-ICoder-Embedding').headers['X-I-coder-desktop']).toBeUndefined();
     vi.mocked(isDesktop).mockReturnValue(true);
     expect(buildEmbedSpec(lite, '/embeddings', 'X-ICoder-Embedding').headers['X-I-coder-desktop']).toBe('1');
+  });
+});
+
+describe('buildEmbedSpec app title', () => {
+  it('sends X-Title for i-coder Lite and BYOK', () => {
+    expect(buildEmbedSpec(lite, '/embeddings', 'X-ICoder-Embedding').headers[LLM_APP_TITLE_HEADER]).toBe(
+      LLM_APP_TITLE,
+    );
+    expect(buildEmbedSpec(byok({ embedding: true }), '/embeddings', 'X-ICoder-Embedding').headers[LLM_APP_TITLE_HEADER]).toBe(
+      LLM_APP_TITLE,
+    );
+    expect(buildEmbedSpec(pro, '/rerank', 'X-ICoder-Rerank').headers[LLM_APP_TITLE_HEADER]).toBe(LLM_APP_TITLE);
   });
 });

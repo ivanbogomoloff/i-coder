@@ -10,6 +10,7 @@ const DSML_ACTIONS = new Set([
   'delete_file',
   'rename_file',
   'run_command',
+  'poll_command',
   'http_request',
   'db',
   'web_search',

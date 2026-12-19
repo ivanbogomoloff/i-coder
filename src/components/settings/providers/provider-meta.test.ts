@@ -5,6 +5,7 @@ import {
   PROVIDER_FORM_META,
   capabilitiesBadgeCount,
   hintText,
+  mainBadgeCount,
   modelFormTabBadge,
   networkBadgeCount,
   providerFormMeta,
@@ -63,6 +64,8 @@ describe('model form tab badges', () => {
   it('counts non-default capability flags and ignores defaults', () => {
     expect(capabilitiesBadgeCount(model())).toBe(0);
     expect(modelFormTabBadge('main', model({ imageSupport: true }))).toBe(0);
+    expect(mainBadgeCount(model({ replyLanguage: 'en' }))).toBe(0);
+    expect(modelFormTabBadge('main', model({ replyLanguage: 'ru' }))).toBe(1);
     expect(
       capabilitiesBadgeCount(
         model({
@@ -88,7 +91,8 @@ describe('model form tab badges', () => {
           fileEditMode: 'search-replace',
         }),
       ),
-    ).toBe(1);
+    ).toBe(0);
+    expect(modelFormTabBadge('main', model({ replyLanguage: 'ru' }))).toBe(1);
   });
 
   it('counts proxy, headers and payload on the network tab', () => {

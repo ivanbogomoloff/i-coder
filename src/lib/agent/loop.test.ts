@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { get } from 'svelte/store';
 import { agentStreamPhase, messages, chatMode, models, activeModelId } from '../stores/app';
 import {
@@ -30,6 +30,7 @@ import {
   runAgent,
   runPlanExecution,
   stopSession,
+  COMMAND_WAIT_EXTRA_STEPS,
   WRITE_FINISH_NUDGE_EN,
 } from './loop';
 import type { ChatMessage, LlmCallUsage, LlmModel } from '../types';
@@ -47,10 +48,34 @@ import { openFileTab } from '../fs/editor';
 import { PHASE1_PLAN_SYSTEM_NOTE, PHASE2_EXECUTION_SYSTEM_NOTE } from './system-prompt';
 
 const desktopEnv = vi.hoisted(() => ({ on: false }));
+const pendingAgent = vi.hoisted(() => ({ command: '', polls: 0 }));
 
 vi.mock('../platform/detect', () => ({
   isDesktop: () => desktopEnv.on,
 }));
+
+vi.mock('../terminal/agent-run', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../terminal/agent-run')>();
+  return {
+    ...actual,
+    peekPendingAgentCommand: () => pendingAgent.command,
+    pendingAgentCommand: async () => pendingAgent.command || 'poll_command',
+    agentTerminalCwd: async () => '/proj',
+    pollAgentCommand: async () => {
+      pendingAgent.polls += 1;
+      return {
+        output: '',
+        stderr: `Command is still running after ${pendingAgent.polls * 30} seconds.`,
+        cwd: '/proj',
+        exitCode: 0,
+        timedOut: false,
+        truncated: false,
+        stillRunning: true,
+        elapsedSec: pendingAgent.polls * 30,
+      };
+    },
+  };
+});
 
 const disk = vi.hoisted(() => ({
   files: new Map<string, string>(),
@@ -2674,4 +2699,112 @@ describe('run interruptions stay in the chat', () => {
     expect(mockStreamText).not.toHaveBeenCalled();
     expect(get(messages).filter((m) => m.role === 'user')).toHaveLength(1);
   });
+});
+
+describe('running agent command wait', () => {
+  const hooks = {
+    onError: vi.fn(),
+    onStreaming: vi.fn(),
+  };
+
+  function reply(text: string) {
+    return {
+      textStream: asyncChunks([text]),
+      response: Promise.resolve(null),
+      finishReason: Promise.resolve('stop'),
+    };
+  }
+
+  function customModel(limit: number): LlmModel {
+    return fakeModel({
+      id: 'custom-wait',
+      provider: 'openai',
+      modelId: 'gpt-test',
+      apiKey: 'k',
+      agentStepLimit: limit,
+      replyLanguage: 'en',
+    });
+  }
+
+  function lastUserContent(call: number): string {
+    const sent = mockStreamText.mock.calls[call][0] as {
+      messages: { role: string; content: string }[];
+    };
+    return [...sent.messages].reverse().find((m) => m.role === 'user')?.content ?? '';
+  }
+
+  beforeEach(() => {
+    messages.set([]);
+    planState.set(null);
+    chatMode.set('agent');
+    disk.files.clear();
+    editorState.files.length = 0;
+    desktopEnv.on = true;
+    pendingAgent.command = 'laravel new _tmpapp';
+    pendingAgent.polls = 0;
+    const m = fakeModel({ replyLanguage: 'en' });
+    models.set([m]);
+    activeModelId.set(m.id);
+    mockStreamText.mockReset();
+    hooks.onError.mockReset();
+  });
+
+  afterEach(() => {
+    desktopEnv.on = false;
+    pendingAgent.command = '';
+    pendingAgent.polls = 0;
+  });
+
+  it('does not finish on done while the agent command is still running', async () => {
+    mockStreamText
+      .mockReturnValueOnce(reply('<thought>Too early.</thought>\nStill installing.\n<done />'))
+      .mockImplementationOnce(() => {
+        pendingAgent.command = '';
+        return reply('<thought>Ready.</thought>\nThe app is installed.\n<done />');
+      });
+
+    await runAgent('install laravel', hooks);
+
+    expect(mockStreamText).toHaveBeenCalledTimes(2);
+    expect(lastUserContent(1)).toContain('<poll_command/>');
+    expect(lastUserContent(1)).toContain('still running');
+    const assistants = get(messages).filter((m) => m.role === 'assistant');
+    expect(assistants[0]?.final).toBeUndefined();
+    expect(assistants[1]?.final).toBe(true);
+  });
+
+  it('does not forbid poll on the last step while the command is running', async () => {
+    const m = customModel(2);
+    models.set([m]);
+    activeModelId.set(m.id);
+    mockStreamText
+      .mockReturnValueOnce(reply('<thought>Waiting.</thought>\nStill running, 60 seconds.\n<poll_command/>'))
+      .mockImplementationOnce(() => {
+        pendingAgent.command = '';
+        return reply('<thought>Ready.</thought>\nThe app is installed.\n<done />');
+      });
+
+    await runAgent('install laravel', hooks);
+
+    expect(mockStreamText.mock.calls.length).toBeGreaterThanOrEqual(2);
+    const second = JSON.stringify(mockStreamText.mock.calls[1][0]);
+    expect(second).not.toContain('Do not emit further tool tags');
+    expect(second).toContain('<poll_command/>');
+  });
+
+  it('stops after the extra wait budget if the command is still running', async () => {
+    chatMode.set('terminal');
+    const m = customModel(1);
+    models.set([m]);
+    activeModelId.set(m.id);
+    mockStreamText.mockImplementation(() =>
+      reply('<thought>Waiting.</thought>\nStill running.\n<poll_command/>'),
+    );
+
+    await runAgent('install laravel', hooks);
+
+    expect(mockStreamText).toHaveBeenCalledTimes(1 + COMMAND_WAIT_EXTRA_STEPS);
+    const stop = get(messages).find((msg) => msg.role === 'error' && msg.stepLimit);
+    expect(stop?.content).toContain(`Step limit reached (${1 + COMMAND_WAIT_EXTRA_STEPS} of ${1 + COMMAND_WAIT_EXTRA_STEPS})`);
+  }, 30_000);
 });

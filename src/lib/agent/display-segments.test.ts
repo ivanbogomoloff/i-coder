@@ -28,6 +28,20 @@ describe('parseDisplaySegments: run_command', () => {
     expect(segs).toEqual([{ kind: 'text', body: 'Сейчас проверю дату.\n' }, commandAction('date')]);
   });
 
+  it('keeps the wait line and hides the poll tag', () => {
+    const segs = parseDisplaySegments('Скрипт ещё выполняется, уже 60 секунд.\n<poll_command/>');
+    expect(segs).toEqual([
+      { kind: 'text', body: 'Скрипт ещё выполняется, уже 60 секунд.\n' },
+      {
+        kind: 'action',
+        name: 'poll_command',
+        attrs: '',
+        body: '',
+        selfClosing: true,
+      },
+    ]);
+  });
+
   it('keeps shell redirects inside the command (the > must not end the tag)', () => {
     const segs = parseDisplaySegments('<run_command command="npm test > out.txt 2&gt;&amp;1"/>');
     expect(segs).toEqual([

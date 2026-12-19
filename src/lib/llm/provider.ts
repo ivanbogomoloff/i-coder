@@ -17,7 +17,7 @@ import { isIcoderApiBase, rememberApiKeyBalance } from './icoder-balance';
 import { tapIcoderBalanceStream, type IcoderUsageListener, type StreamPhaseListener } from './icoder-stream';
 import { getCachedPrefixTokens, noteIcoderCompletionStatus } from './cached-prefix';
 import { fetchWithModelRatePolicy } from './rate-policy';
-import { llmCacheHeaders } from './session';
+import { LLM_APP_TITLE, LLM_APP_TITLE_HEADER, llmCacheHeaders } from './session';
 
 async function resolveApiKey(model: LlmModel): Promise<string> {
   if (isIcoderFamily(model.provider)) {
@@ -169,6 +169,9 @@ export async function createProxyModel(
       });
     }
     if (withSession) nextInit = clearIcoderModelInBody(nextInit);
+    const titled = new Headers(nextInit?.headers || {});
+    titled.set(LLM_APP_TITLE_HEADER, LLM_APP_TITLE);
+    nextInit = { ...nextInit, headers: titled };
     const res = await fetchWithModelRatePolicy(
       model,
       () =>

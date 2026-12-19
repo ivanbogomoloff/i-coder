@@ -2,6 +2,16 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../terminal/agent-run', () => ({
   agentTerminalCwd: vi.fn(async () => '/tmp/proj'),
+  pendingAgentCommand: vi.fn(async () => 'sleep 30'),
+  pollAgentCommand: vi.fn(async () => ({
+    output: 'done',
+    stderr: '',
+    cwd: '/tmp/proj',
+    exitCode: 0,
+    timedOut: false,
+    truncated: false,
+    stillRunning: false,
+  })),
   runAgentCommand: vi.fn(async () => ({
     output: 'hello',
     stderr: '',
@@ -9,10 +19,11 @@ vi.mock('../terminal/agent-run', () => ({
     exitCode: 0,
     timedOut: false,
     truncated: false,
+    stillRunning: false,
   })),
 }));
 
-import { agentTerminalCwd, runAgentCommand } from '../terminal/agent-run';
+import { agentTerminalCwd, pollAgentCommand, runAgentCommand } from '../terminal/agent-run';
 import {
   executeXmlActions,
   formatRunCommandResult,
@@ -23,6 +34,7 @@ import {
 } from './xml-protocol';
 
 const runMock = vi.mocked(runAgentCommand);
+const pollMock = vi.mocked(pollAgentCommand);
 const cwdMock = vi.mocked(agentTerminalCwd);
 
 function ctxFor(mode: XmlExecContext['mode'], fs: object = { rootPath: '/tmp/proj' }): XmlExecContext {
@@ -198,25 +210,39 @@ describe('<tool_response> format', () => {
     expect(xml).not.toContain('<stderr>');
   });
 
-  it('formats a timeout as exit code 124 with the host message in stderr', () => {
+  it('formats a still-running command with status and elapsed seconds', () => {
     const xml = formatRunCommandResult('sleep 999', {
       output: 'tail',
-      stderr: 'TimeoutError: Command execution exceeded 120 seconds limit and was terminated.',
+      stderr: 'Command is still running after 60 seconds.',
       cwd: '/tmp/proj/src',
-      exitCode: 124,
-      timedOut: true,
+      exitCode: 0,
+      timedOut: false,
       truncated: false,
+      stillRunning: true,
+      elapsedSec: 60,
     });
-    expect(xml).toContain('<exit_code>124</exit_code>');
-    expect(xml).toContain('<cwd>/tmp/proj/src</cwd>');
+    expect(xml).toContain('<status>running</status>');
+    expect(xml).toContain('<elapsed_sec>60</elapsed_sec>');
+    expect(xml).toContain('<exit_code>0</exit_code>');
     expect(xml).toContain('<stdout><![CDATA[tail]]></stdout>');
-    expect(xml).toContain('TimeoutError: Command execution exceeded 120 seconds');
+    expect(xml).toContain('still running after 60 seconds');
+  });
+});
+
+describe('<poll_command> parsing', () => {
+  it('parses a self-closing poll tag', () => {
+    const parsed = parseXmlActions(
+      '<thought>wait</thought>\nThe script is still running, 60 seconds so far.\n<poll_command/>',
+    );
+    expect(parsed.actions).toEqual([{ type: 'poll_command' }]);
+    expect(parsed.done).toBe(false);
   });
 });
 
 describe('<run_command> execution gating', () => {
   beforeEach(() => {
     runMock.mockClear();
+    pollMock.mockClear();
     cwdMock.mockClear();
   });
 
@@ -401,6 +427,35 @@ describe('<run_command> execution gating', () => {
     });
     expect(runMock).toHaveBeenCalledTimes(1);
     expect(onFsChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not treat a still-running command as a failure', async () => {
+    runMock.mockResolvedValueOnce({
+      output: 'partial',
+      stderr: 'Command is still running after 60 seconds.',
+      cwd: '/tmp/proj',
+      exitCode: 0,
+      timedOut: false,
+      truncated: false,
+      stillRunning: true,
+      elapsedSec: 60,
+    });
+    const [result] = await executeXmlActions([{ type: 'run_command', command: 'npm install' }], ctxFor('terminal'));
+    expect(result.content).toContain('<status>running</status>');
+    expect(result.content).toContain('<elapsed_sec>60</elapsed_sec>');
+  });
+
+  it('polls the running command in terminal mode', async () => {
+    const [result] = await executeXmlActions([{ type: 'poll_command' }], ctxFor('terminal'));
+    expect(pollMock).toHaveBeenCalledWith('/tmp/proj', 'chat-1', undefined);
+    expect(result.toolName).toBe('poll_command');
+    expect(result.content).toContain('<stdout><![CDATA[done]]></stdout>');
+  });
+
+  it('rejects poll_command outside terminal mode', async () => {
+    const [result] = await executeXmlActions([{ type: 'poll_command' }], ctxFor('agent'));
+    expect(pollMock).not.toHaveBeenCalled();
+    expect(result.content).toContain('Error (poll_command)');
   });
 
   it('does not notify the fs listener when the command is refused before it runs', async () => {

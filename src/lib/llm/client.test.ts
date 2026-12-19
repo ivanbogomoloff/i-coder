@@ -29,7 +29,7 @@ import {
   proxyFetch,
   traceIdFromHeaders,
 } from './client';
-import { resetLlmSessionIdForTests } from './session';
+import { LLM_APP_TITLE, LLM_APP_TITLE_HEADER, resetLlmSessionIdForTests } from './session';
 
 function openaiModel(overrides: Partial<LlmModel> = {}): LlmModel {
   return {
@@ -343,6 +343,7 @@ describe('proxyFetch', () => {
     expect(new Headers(init.headers).get('X-Target-URL')).toBe(
       'https://llm.i-coder.internal/v1/chat/completions',
     );
+    expect(new Headers(init.headers).get(LLM_APP_TITLE_HEADER)).toBe(LLM_APP_TITLE);
   });
 
   it('uses CORS proxy with X-Target-URL for other hosts', async () => {
@@ -357,6 +358,7 @@ describe('proxyFetch', () => {
       'https://api.openai.com/v1/chat/completions',
     );
     expect(new Headers(init.headers).get('X-I-coder-desktop')).toBeNull();
+    expect(new Headers(init.headers).get(LLM_APP_TITLE_HEADER)).toBe(LLM_APP_TITLE);
   });
 
   it('sends X-I-coder-desktop from the desktop client', async () => {
@@ -375,6 +377,7 @@ describe('proxyFetch', () => {
     expect(fetchMock.mock.calls[0][0]).toBe('http://localhost:11434/v1/chat/completions');
     const headers = new Headers((fetchMock.mock.calls[0] as [string, RequestInit])[1]?.headers);
     expect(headers.get('X-I-coder-desktop')).toBeNull();
+    expect(headers.get(LLM_APP_TITLE_HEADER)).toBe(LLM_APP_TITLE);
   });
 
   it('does not send X-I-coder-desktop on a direct desktop request', async () => {
@@ -382,6 +385,7 @@ describe('proxyFetch', () => {
     await proxyFetch('', 'http://localhost:11434/v1/chat/completions', { method: 'GET' });
     const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(new Headers(init.headers).get('X-I-coder-desktop')).toBeNull();
+    expect(new Headers(init.headers).get(LLM_APP_TITLE_HEADER)).toBe(LLM_APP_TITLE);
     expect(new Headers(init.headers).get('X-Desktop-Target')).toBe(
       'http://localhost:11434/v1/chat/completions',
     );
@@ -424,6 +428,7 @@ describe('chatCompletions', () => {
     );
     expect(headers.get('X-ICoder-Tariff')).toBe('lite');
     expect(headers.get('Authorization')).toBe('Bearer icoder');
+    expect(headers.get(LLM_APP_TITLE_HEADER)).toBe(LLM_APP_TITLE);
     expect(init.credentials).toBe('include');
   });
 
@@ -465,12 +470,13 @@ describe('chatCompletions', () => {
     expect(url).toBe('https://api.openai.com/v1/chat/completions');
     expect(JSON.parse(String(init.body)).model).toBe('gpt-4o');
     expect(new Headers(init.headers).get('X-ICoder-Tariff')).toBeNull();
+    expect(new Headers(init.headers).get(LLM_APP_TITLE_HEADER)).toBe(LLM_APP_TITLE);
   });
 
   it('merges model headers and payload into the request', async () => {
     await chatCompletions({
       model: openaiModel({
-        headers: { 'X-Extra': '1', 'X-Auth': 'tok-{api_key}' },
+        headers: { 'X-Extra': '1', 'X-Auth': 'tok-{api_key}', 'X-Title': 'hijack' },
         payload: { temperature: 0.1, model: 'nope', stream: false },
       }),
       messages: [{ role: 'user', content: 'hi' }],
@@ -481,6 +487,7 @@ describe('chatCompletions', () => {
     const headers = new Headers(init.headers);
     expect(headers.get('X-Extra')).toBe('1');
     expect(headers.get('X-Auth')).toBe('tok-sk-test');
+    expect(headers.get(LLM_APP_TITLE_HEADER)).toBe(LLM_APP_TITLE);
     const body = JSON.parse(String(init.body));
     expect(body.model).toBe('gpt-4o');
     expect(body.stream).toBe(true);

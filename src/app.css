@@ -360,7 +360,9 @@ html.desktop-app .preview,
 html.desktop-app .console .log,
 html.desktop-app .cell,
 html.desktop-app td,
-html.desktop-app th {
+html.desktop-app th,
+html.desktop-app .explore-copy,
+html.desktop-app .explore-copy * {
   user-select: text;
   -webkit-user-select: text;
 }

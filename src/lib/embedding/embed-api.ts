@@ -1,5 +1,6 @@
 import { isDesktop } from '../platform/detect';
 import { resolveIcoderTokenBalance } from '../llm/icoder-balance';
+import { LLM_APP_TITLE, LLM_APP_TITLE_HEADER } from '../llm/session';
 import {
   defaultProxyUrlFor,
   ICODER_LITE_BUILTIN_ID,
@@ -92,6 +93,7 @@ export function buildEmbedSpec(model: LlmModel, suffix: '/embeddings' | '/rerank
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     Accept: 'application/json',
+    [LLM_APP_TITLE_HEADER]: LLM_APP_TITLE,
   };
   if (gateway) {
     headers.Authorization = `Bearer ${model.apiKey.trim() || 'icoder'}`;

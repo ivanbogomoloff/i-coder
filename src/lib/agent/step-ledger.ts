@@ -124,6 +124,7 @@ export function kindOfTool(name: string): StepKind | null {
     case 'list_dir':
       return 'list';
     case 'run_command':
+    case 'poll_command':
       return 'command';
     case 'web_search':
     case 'fetch_page_text':

@@ -47,6 +47,7 @@ import { agentStepLimitFor, MAX_SELF_CORRECTIONS, nudgeLimitFor } from './run-li
 import { buildReviewAnchorBlock, REVIEW_THREAD_SYSTEM_NOTE, reviewUserMessage } from '../git/review-context';
 import { agentRunNeedsWriteLock, defaultChatMode } from '../chat-mode';
 import { cancelTerminalApprovalsForSession } from '../terminal/approvals';
+import { peekPendingAgentCommand } from '../terminal/agent-run';
 import { humanizeChatError, LlmHttpError } from '../llm/client';
 import { browserFetchFailureText, isBrowserFetchFailure, toLlmHttpError } from '../llm/http-error';
 import { cachedPrefixDiscount, setCachedPrefixTokens } from '../llm/cached-prefix';
@@ -779,6 +780,18 @@ const FINISH_NUDGE_AGENT_EN =
 const FINISH_NUDGE_AGENT_RU =
   'Это последний шаг. Не вызывай новые tool-теги. Кратко отчитайся о результате и заверши <done />.';
 
+const COMMAND_RUNNING_DONE_EN =
+  'The command is still running. Do not emit <done />. Tell the user you are waiting, then emit <poll_command/>.';
+
+const COMMAND_RUNNING_DONE_RU =
+  'Команда ещё выполняется. Нельзя завершать <done />. Сообщи пользователю, что ждёшь, и выдай <poll_command/>.';
+
+const COMMAND_RUNNING_POLL_EN =
+  'The command is still running. Do not finish. Tell the user how long it has already run, then emit <poll_command/>.';
+
+const COMMAND_RUNNING_POLL_RU =
+  'Команда ещё выполняется. Не завершай ответ. Сообщи пользователю, сколько она уже идёт, и выдай <poll_command/>.';
+
 const FINISH_NUDGE_ASK_EN =
   'This is the last step. Do not emit read_file. Reply to the user in plain text and end with 2–4 <answer> tags.';
 
@@ -855,6 +868,8 @@ const PLAN_CREATE_MISSING_FINISH_EN =
 const PLAN_CREATE_MISSING_FINISH_RU =
   '. За один ответ создай ровно один недостающий файл через <create_file> и только потом заверши <done />. Уложись максимум в 5 шагов.';
 const PLAN_RECOVERY_EXTRA_STEPS = 5;
+/** Extra poll turns while an agent command is still running after the normal step budget. */
+export const COMMAND_WAIT_EXTRA_STEPS = 24;
 const PLAN_EXECUTION_FALLBACK_STEPS = 24;
 const PLAN_EXECUTION_STEP_SPARE = 10;
 
@@ -1225,6 +1240,14 @@ function publishEmptyContextPrefix(
 /** Absolute folder on disk for desktop projects. Cloud and browser projects have none. */
 function workspaceRootPath(fs: AnyWorkspaceFs): string | undefined {
   return 'rootPath' in fs && typeof fs.rootPath === 'string' ? fs.rootPath : undefined;
+}
+
+/** Unfinished agent command for this project. Does not open a terminal. */
+function peekRunningAgentCommand(fs: AnyWorkspaceFs): string {
+  if (!isDesktop()) return '';
+  const root = workspaceRootPath(fs);
+  if (!root) return '';
+  return peekPendingAgentCommand(root);
 }
 
 async function ensureEmbeddedBrowser(sessionId: string) {
@@ -1900,6 +1923,7 @@ async function runAgentLoop(opts: {
     let apiMessages = outbound;
     let finishedWithDone = false;
     let stepLimit = maxSteps;
+    let commandWaitExtra = 0;
     let planRecoveryGranted = false;
     let writeFailureRecoveryGranted = false;
     let transportRetries = 0;
@@ -2040,6 +2064,13 @@ async function runAgentLoop(opts: {
       selfCorrections++;
       return true;
     };
+    const grantCommandWaitSteps = (pending: string) => {
+      if (!pending || commandWaitExtra >= COMMAND_WAIT_EXTRA_STEPS) return;
+      if (step < stepLimit - 1) return;
+      const add = COMMAND_WAIT_EXTRA_STEPS - commandWaitExtra;
+      stepLimit += add;
+      commandWaitExtra += add;
+    };
     for (; step < stepLimit; step++) {
       const signal = runSignal();
       if (!signal || signal.aborted) break;
@@ -2053,20 +2084,27 @@ async function runAgentLoop(opts: {
         selective = await gatherContext(fs, mentions, ru, sessionId);
       }
 
+      const pendingAtStart = peekRunningAgentCommand(fs);
+      grantCommandWaitSteps(pendingAtStart);
+
       if (step === stepLimit - 1 && !pendingNudge) {
-        const finishNudge =
-          mode === 'ask'
-            ? ru
-              ? FINISH_NUDGE_ASK_RU
-              : FINISH_NUDGE_ASK_EN
-            : mode === 'plan'
+        if (pendingAtStart) {
+          pendingNudge = ru ? COMMAND_RUNNING_POLL_RU : COMMAND_RUNNING_POLL_EN;
+        } else {
+          const finishNudge =
+            mode === 'ask'
               ? ru
-                ? FINISH_NUDGE_PLAN_RU
-                : FINISH_NUDGE_PLAN_EN
-              : ru
-                ? FINISH_NUDGE_AGENT_RU
-                : FINISH_NUDGE_AGENT_EN;
-        pendingNudge = finishNudge;
+                ? FINISH_NUDGE_ASK_RU
+                : FINISH_NUDGE_ASK_EN
+              : mode === 'plan'
+                ? ru
+                  ? FINISH_NUDGE_PLAN_RU
+                  : FINISH_NUDGE_PLAN_EN
+                : ru
+                  ? FINISH_NUDGE_AGENT_RU
+                  : FINISH_NUDGE_AGENT_EN;
+          pendingNudge = finishNudge;
+        }
       }
 
       if (!httpClient && !dbClient && !conflictResolve) {
@@ -2437,6 +2475,7 @@ async function runAgentLoop(opts: {
         parsed.actions.some((a) => isWriteAction(a)) &&
         !hasPlainTextReport(fullResponse);
 
+      const pendingAfterReply = peekRunningAgentCommand(fs);
       appendMessage({
         id: createId(),
         role: 'assistant',
@@ -2446,7 +2485,8 @@ async function runAgentLoop(opts: {
           !parsed.actions.length &&
           !prematureEmptyPlan &&
           !exhaustedEmptyPlan &&
-          !mayNeedCompletionReport
+          !mayNeedCompletionReport &&
+          !pendingAfterReply
             ? true
             : undefined,
         ...(mode === 'plan' ? { planReply: true } : {}),
@@ -2676,6 +2716,15 @@ async function runAgentLoop(opts: {
 
       // `<done />` with action tags is not a finish: results go back to the model first.
       if (parsed.done && finishReason !== 'length' && !parsed.actions.length) {
+        if (pendingAfterReply) {
+          grantCommandWaitSteps(pendingAfterReply);
+          if (feedbackParts.length) {
+            apiMessages = appendRunUser(apiMessages, feedbackParts.join('\n\n---\n\n'));
+          }
+          pendingNudge = ru ? COMMAND_RUNNING_DONE_RU : COMMAND_RUNNING_DONE_EN;
+          noteModelStep();
+          continue;
+        }
         if (draftingPlan && !hasPlanTasks(combinedPlanMd)) {
           if (prematureEmptyPlan) {
             emptyPlanRetries++;

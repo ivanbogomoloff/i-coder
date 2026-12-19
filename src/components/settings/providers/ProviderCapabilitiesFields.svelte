@@ -1,6 +1,5 @@
 <script lang="ts">
-  import { normalizeReplyLanguage, type LlmModel, type ReplyLanguage } from '../../../lib/types';
-  import SettingsSelect from '../../SettingsSelect.svelte';
+  import type { LlmModel } from '../../../lib/types';
   import ContextWindowField from './ContextWindowField.svelte';
   import EmbeddingRoleFields from './EmbeddingRoleFields.svelte';
   import FileEditModeField from './FileEditModeField.svelte';
@@ -45,19 +44,6 @@
 <section class="form-section">
   <h3 class="form-section-title">{$t('settings.models.agent.title')}</h3>
   <div class="agent-row">
-    <SettingsSelect
-      label={$t('settings.models.replyLanguage')}
-      value={normalizeReplyLanguage(model.replyLanguage)}
-      options={[
-        { id: 'ru', label: $t('settings.models.replyLanguage.ru') },
-        { id: 'en', label: $t('settings.models.replyLanguage.en') },
-      ]}
-      hint={$t('settings.models.replyLanguage.hint')}
-      inline
-      onChange={(id: ReplyLanguage) => {
-        model = { ...model, replyLanguage: id };
-      }}
-    />
     <label class="field">
       <span class="field-label">{$t('settings.models.stepLimit')}</span>
       <input

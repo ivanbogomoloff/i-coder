@@ -354,6 +354,7 @@ pub fn run() {
             terminal::terminal_close_all,
             terminal::terminal_approval_respond,
             terminal::agent_run_command,
+            terminal::agent_poll_command,
             terminal::agent_cancel_command,
             search::project_search,
             search::project_text_search,

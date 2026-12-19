@@ -1,9 +1,10 @@
 <script lang="ts">
   import { Eye, EyeOff } from 'lucide-svelte';
-  import type { LlmModel } from '../../../lib/types';
+  import { normalizeReplyLanguage, type LlmModel, type ReplyLanguage } from '../../../lib/types';
   import type { ProviderModelInfo } from '../../../lib/llm/client';
   import { isDesktop } from '../../../lib/platform/detect';
   import CustomConnectionWarning from '../../CustomConnectionWarning.svelte';
+  import SettingsSelect from '../../SettingsSelect.svelte';
   import ModelCatalogField from './ModelCatalogField.svelte';
   import { t } from '../../../lib/i18n';
   import { providerFormMeta } from './provider-meta';
@@ -105,6 +106,20 @@
   {onModelIdInput}
   {onApplyCatalogPick}
   {onLoadModels}
+/>
+
+<SettingsSelect
+  label={$t('settings.models.replyLanguage')}
+  value={normalizeReplyLanguage(model.replyLanguage)}
+  options={[
+    { id: 'ru', label: $t('settings.models.replyLanguage.ru') },
+    { id: 'en', label: $t('settings.models.replyLanguage.en') },
+  ]}
+  hint={$t('settings.models.replyLanguage.hint')}
+  inline
+  onChange={(id: ReplyLanguage) => {
+    model = { ...model, replyLanguage: id };
+  }}
 />
 
 {#if meta.localGuide && !isDesktop()}

@@ -38,6 +38,11 @@ function tagText(source: string, tag: string): string {
   return match ? decodeCdata(match[1]).replace(/^\n/, '').replace(/\n$/, '') : '';
 }
 
+/** True when the host returned a still-running command, not a finished exit. */
+export function commandStillRunning(content: string | undefined): boolean {
+  return /<status>\s*running\s*<\/status>/i.test(content ?? '');
+}
+
 /** Visible stdout/stderr of a command result, without the tool_response wrapper. */
 export function commandOutput(content: string | undefined): string {
   const raw = content?.trim() ?? '';
@@ -46,6 +51,7 @@ export function commandOutput(content: string | undefined): string {
   const stdout = tagText(raw, 'stdout');
   const stderr = tagText(raw, 'stderr');
   const exit = tagText(raw, 'exit_code');
+  if (commandStillRunning(raw)) return stdout.trim();
   const parts = [stdout, stderr].filter((part) => part.trim());
   if (exit && exit !== '0') parts.push(`exit ${exit}`);
   return parts.join('\n').trim();

@@ -17,6 +17,7 @@
     path = '',
     diffRows = [],
     output = '',
+    status = '',
     canExpand = false,
     headerActionLabel = '',
     onTitle,
@@ -32,6 +33,7 @@
     path?: string;
     diffRows?: DiffPreviewRow[];
     output?: string;
+    status?: string;
     canExpand?: boolean;
     headerActionLabel?: string;
     onTitle?: () => void;
@@ -91,6 +93,9 @@
       </div>
     {:else if code}
       <ChatHighlightedCode {code} {language} {path} {expanded} />
+    {/if}
+    {#if status}
+      <p class="bubble-status">{status}</p>
     {/if}
     {#if shownOutput}
       <pre class="bubble-output">{shownOutput}</pre>
@@ -198,6 +203,13 @@
   .bubble-body.clipped {
     max-height: 132px;
     overflow: hidden;
+  }
+
+  .bubble-status {
+    margin: 0;
+    padding: 0.25rem 0.55rem 0;
+    color: var(--fg-muted);
+    font-size: 0.78rem;
   }
 
   .bubble-diff {

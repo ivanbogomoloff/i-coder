@@ -32,7 +32,10 @@ use tokio::sync::{oneshot, Mutex as AsyncMutex};
 const OUTPUT_LIMIT: usize = 10_000;
 /// Начало длинного лога, чтобы не потерять первую ошибку сборки.
 const OUTPUT_HEAD: usize = 1_000;
-const COMMAND_TIMEOUT: Duration = Duration::from_secs(120);
+/// Первое ожидание команды. Если она ещё идёт, процесс не убиваем и отдаём модели опрос.
+const FIRST_WAIT: Duration = Duration::from_secs(60);
+/// Ожидание одного `<poll_command/>`.
+const POLL_WAIT: Duration = Duration::from_secs(30);
 const APPROVAL_TIMEOUT: Duration = Duration::from_secs(300);
 const APPROVAL_TIMEOUT_ERROR: &str = "Превышено время ожидания подтверждения";
 /// После Ctrl+C ждём, пока процесс сам выйдет и оболочка напечатает маркер.
@@ -83,6 +86,17 @@ pub struct Session {
     /// Сырой вывод старта оболочки и последней команды. Нужен тестам видимости терминала.
     boot_log: Mutex<String>,
     last_raw: Mutex<String>,
+    /// Команда ещё выполняется после первого ожидания. Следующий шаг — `agent_poll_command`.
+    pending: Mutex<Option<PendingRun>>,
+}
+
+/// Незавершённый запуск: буфер, канал вывода и исходная команда для ответа модели.
+struct PendingRun {
+    command: String,
+    started: Instant,
+    buf: Vec<u8>,
+    rx: mpsc::Receiver<Vec<u8>>,
+    require_c: bool,
 }
 
 impl Drop for Session {
@@ -144,10 +158,12 @@ pub struct AgentRunResult {
     exit_code: i32,
     timed_out: bool,
     truncated: bool,
+    /// Команда ещё выполняется. Процесс не остановлен, нужен `<poll_command/>`.
+    still_running: bool,
+    /// Сколько секунд команда уже выполняется.
+    elapsed_sec: u64,
 }
 
-/// Код, которым отдаём таймаут модели (как в `timeout(1)`).
-const EXIT_TIMEOUT: i32 = 124;
 /// Код отказа: команда не запущена.
 const EXIT_REFUSED: i32 = 1;
 /// Синтаксис не прошёл `bash -n`: команда не запускалась.
@@ -170,6 +186,8 @@ fn refused(message: &str, cwd: String) -> AgentRunResult {
         exit_code: EXIT_REFUSED,
         timed_out: false,
         truncated: false,
+        still_running: false,
+        elapsed_sec: 0,
     }
 }
 
@@ -189,6 +207,8 @@ fn syntax_failed(bash_stderr: &str, cwd: String) -> AgentRunResult {
         exit_code: EXIT_SYNTAX,
         timed_out: false,
         truncated: false,
+        still_running: false,
+        elapsed_sec: 0,
     }
 }
 
@@ -446,7 +466,7 @@ fn apply_appimage_host_env(cmd: &mut CommandBuilder) {
 }
 
 /// Окружение агентского PTY: без пейджера, без TUI-прогресса и без записи в историю пользователя.
-fn agent_quiet_env() -> [(&'static str, &'static str); 10] {
+fn agent_quiet_env() -> [(&'static str, &'static str); 11] {
     [
         // git blame и man не должны открывать пейджер: он читает stdin PTY и забирает маркер.
         ("GIT_PAGER", "cat"),
@@ -461,6 +481,8 @@ fn agent_quiet_env() -> [(&'static str, &'static str); 10] {
         ("NO_COLOR", "1"),
         // Команды агента не попадают в HISTFILE пользователя. rc может вернуть свой файл — хук ставит его снова.
         ("HISTFILE", "/dev/null"),
+        // Laravel CLI и похожие установщики включают неинтерактивный режим. В PTY не пишем export.
+        ("AI_AGENT", "i-coder"),
     ]
 }
 
@@ -549,6 +571,7 @@ fn spawn_session(
         integration_dir: Mutex::new(launch.dir),
         boot_log: Mutex::new(String::new()),
         last_raw: Mutex::new(String::new()),
+        pending: Mutex::new(None),
     });
     if agent && session.integration_dir.lock().ok().and_then(|guard| guard.clone()).is_some() {
         if let Some(seq) = wait_for_startup_marker(&session, &startup_rx) {
@@ -732,12 +755,14 @@ if [[ -n "${ICODER_USER_RC:-}" && -f "$ICODER_USER_RC/.zshenv" ]]; then
   source "$ICODER_USER_RC/.zshenv"
 fi
 export ZDOTDIR="$ICODER_ZDOTDIR"
+export AI_AGENT=i-coder
 __ic_pre() {
   printf '\033]633;IC:%s:C\007' "$ICODER_NONCE"
 }
 __ic_post() {
   local ec=$?
   HISTFILE=/dev/null
+  export AI_AGENT=i-coder
   ICODER_SEQ=$(( ${ICODER_SEQ:-0} + 1 ))
   printf '\033]633;IC:%s:D:%d:%d:%s\007' "$ICODER_NONCE" "$ICODER_SEQ" "$ec" "$PWD"
   return $ec
@@ -745,6 +770,7 @@ __ic_post() {
 __ic_install() {
   typeset -g PROMPT_EOL_MARK=''
   typeset -g HISTFILE=/dev/null
+  export AI_AGENT=i-coder
   typeset -ga preexec_functions
   typeset -ga precmd_functions
   if [[ "${preexec_functions[1]:-}" != __ic_pre ]]; then
@@ -820,12 +846,14 @@ fi
 __ic_post() {
   local ec=$?
   HISTFILE=/dev/null
+  export AI_AGENT=i-coder
   ICODER_SEQ=$(( ${ICODER_SEQ:-0} + 1 ))
   printf '\033]633;IC:%s:D:%d:%d:%s\007' "$ICODER_NONCE" "$ICODER_SEQ" "$ec" "$PWD"
   return $ec
 }
 PS0="$(printf '\033]633;IC:%s:C\007' "$ICODER_NONCE")"
 HISTFILE=/dev/null
+export AI_AGENT=i-coder
 if declare -p PROMPT_COMMAND 2>/dev/null | grep -q 'declare -a'; then
   PROMPT_COMMAND=(__ic_post "${PROMPT_COMMAND[@]}")
 else
@@ -841,11 +869,13 @@ fn prepare_fish(dir: &Path, _source_user: bool) -> Result<(), String> {
     let init = r#"
 set -g fish_history ''
 set -g ICODER_SEQ 0
+set -gx AI_AGENT i-coder
 function __ic_pre --on-event fish_preexec
     printf '\033]633;IC:%s:C\007' $ICODER_NONCE
 end
 function __ic_post --on-event fish_postexec
     set -l ec $status
+    set -gx AI_AGENT i-coder
     set -g ICODER_SEQ (math $ICODER_SEQ + 1)
     printf '\033]633;IC:%s:D:%d:%d:%s\007' $ICODER_NONCE $ICODER_SEQ $ec $PWD
 end
@@ -1083,6 +1113,28 @@ pub async fn agent_run_command(
         if let Some(err) = syntax_check_stderr(&command) {
             return Ok(syntax_failed(&err, current_cwd(&session)));
         }
+        if has_pending(&session) {
+            if run_is_cancelled(&session) {
+                let run_lock = session.run_lock.clone();
+                let _guard = run_lock.lock().await;
+                let leftover = session.clone();
+                let finished = tokio::task::spawn_blocking(move || poll_marked(&leftover, POLL_WAIT))
+                    .await
+                    .map_err(|e| e.to_string())??;
+                leave_command(&session);
+                if finished.still_running {
+                    return Ok(refused(
+                        "The previous command is still running. Do not start another command. Tell the user you are waiting, then emit <poll_command/>.",
+                        current_cwd(&session),
+                    ));
+                }
+            } else {
+                return Ok(refused(
+                    "The previous command is still running. Do not start another command. Tell the user you are waiting, then emit <poll_command/>.",
+                    current_cwd(&session),
+                ));
+            }
+        }
 
         enter_command(&session, &run_token);
         let _leave = LeaveCommand(session.clone());
@@ -1109,6 +1161,48 @@ pub async fn agent_run_command(
         tokio::task::spawn_blocking(move || run_marked(&session, &command))
             .await
             .map_err(|e| e.to_string())?
+    }
+}
+
+/// Опрос незавершённой команды. Ждёт до 30 секунд и не пишет новую команду в PTY.
+#[tauri::command]
+pub async fn agent_poll_command(
+    state: State<'_, TerminalState>,
+    session_id: String,
+    run_token: String,
+) -> Result<AgentRunResult, String> {
+    #[cfg(windows)]
+    {
+        let _ = (&state, &session_id, &run_token);
+        return Err("Агент-терминал пока работает только в macOS и Linux".into());
+    }
+    #[cfg(not(windows))]
+    {
+        let session = find_session(&state, &session_id)?;
+        if !session.agent {
+            return Err("Команды агента выполняются только в терминале агента".into());
+        }
+        if !has_pending(&session) {
+            return Ok(refused(
+                "No command is running. Emit <run_command> instead of <poll_command/>.",
+                current_cwd(&session),
+            ));
+        }
+        if let Ok(mut ctl) = session.run_ctl.lock() {
+            if !run_token.is_empty() {
+                ctl.token = run_token;
+            }
+        }
+        let run_lock = session.run_lock.clone();
+        let _guard = run_lock.lock().await;
+        let result = tokio::task::spawn_blocking(move || poll_marked(&session, POLL_WAIT))
+            .await
+            .map_err(|e| e.to_string())??;
+        if !result.still_running {
+            let session = find_session(&state, &session_id)?;
+            leave_command(&session);
+        }
+        Ok(result)
     }
 }
 
@@ -1140,8 +1234,19 @@ struct LeaveCommand(Arc<Session>);
 
 impl Drop for LeaveCommand {
     fn drop(&mut self) {
+        if has_pending(&self.0) {
+            return;
+        }
         leave_command(&self.0);
     }
+}
+
+fn has_pending(session: &Session) -> bool {
+    session
+        .pending
+        .lock()
+        .map(|guard| guard.is_some())
+        .unwrap_or(false)
 }
 
 fn enter_command(session: &Session, token: &str) {
@@ -1246,6 +1351,8 @@ fn cancelled_result(session: &Session, output: String, truncated: bool, cwd: Opt
         exit_code: EXIT_CANCELLED,
         timed_out: false,
         truncated,
+        still_running: false,
+        elapsed_sec: 0,
     }
 }
 
@@ -1289,10 +1396,8 @@ enum Outcome {
         seq: u64,
         strip_echo: bool,
         cancelled: bool,
-        timed_out: bool,
     },
-    Timeout,
-    Exited { code: i32, timed_out: bool },
+    Exited { code: i32 },
     Cancelled,
 }
 
@@ -1307,12 +1412,24 @@ struct EndRun<'a>(&'a Session);
 
 impl Drop for EndRun<'_> {
     fn drop(&mut self) {
+        if has_pending(self.0) {
+            return;
+        }
         end_run(self.0);
     }
 }
 
+enum WaitEnd {
+    Outcome(Outcome),
+    StillRunning,
+}
+
 /// Пишет команду и маркер с кодом возврата, ждёт маркер в выводе.
 fn run_marked(session: &Session, command: &str) -> Result<AgentRunResult, String> {
+    run_marked_wait(session, command, FIRST_WAIT)
+}
+
+fn run_marked_wait(session: &Session, command: &str, wait: Duration) -> Result<AgentRunResult, String> {
     if !begin_run(session) {
         return Ok(cancelled_result(session, String::new(), false, None));
     }
@@ -1340,44 +1457,126 @@ fn run_marked(session: &Session, command: &str) -> Result<AgentRunResult, String
 
     let started = Instant::now();
     let mut buf: Vec<u8> = Vec::new();
-    let mut cancel_phase = CancelPhase::None;
-    let mut timed_out = false;
     let require_c = hook && session.expects_c.load(Ordering::Acquire);
-    let outcome = loop {
-        let text = String::from_utf8_lossy(&buf);
+    match wait_for_marker(session, &rx, &mut buf, Instant::now() + wait, require_c)? {
+        WaitEnd::StillRunning => {
+            let text = String::from_utf8_lossy(&buf).into_owned();
+            if let Ok(mut raw) = session.last_raw.lock() {
+                *raw = text.clone();
+            }
+            let (output, truncated) = finish_output(&text, Some(command));
+            *lock(&session.pending)? = Some(PendingRun {
+                command: command.to_string(),
+                started,
+                buf,
+                rx,
+                require_c,
+            });
+            Ok(still_running_result(session, output, truncated, started))
+        }
+        WaitEnd::Outcome(outcome) => finish_wait(session, command, &buf, outcome),
+    }
+}
+
+fn poll_marked(session: &Session, wait: Duration) -> Result<AgentRunResult, String> {
+    poll_marked_wait(session, wait)
+}
+
+fn poll_marked_wait(session: &Session, wait: Duration) -> Result<AgentRunResult, String> {
+    let mut pending = lock(&session.pending)?
+        .take()
+        .ok_or_else(|| "No command is running".to_string())?;
+    let _end = EndRun(session);
+    match wait_for_marker(
+        session,
+        &pending.rx,
+        &mut pending.buf,
+        Instant::now() + wait,
+        pending.require_c,
+    ) {
+        Err(err) => {
+            *lock(&session.pending)? = Some(pending);
+            Err(err)
+        }
+        Ok(WaitEnd::StillRunning) => {
+            let text = String::from_utf8_lossy(&pending.buf).into_owned();
+            if let Ok(mut raw) = session.last_raw.lock() {
+                *raw = text.clone();
+            }
+            let (output, truncated) = finish_output(&text, Some(&pending.command));
+            let started = pending.started;
+            *lock(&session.pending)? = Some(pending);
+            Ok(still_running_result(session, output, truncated, started))
+        }
+        Ok(WaitEnd::Outcome(outcome)) => {
+            let command = pending.command.clone();
+            finish_wait(session, &command, &pending.buf, outcome)
+        }
+    }
+}
+
+fn wait_for_marker(
+    session: &Session,
+    rx: &mpsc::Receiver<Vec<u8>>,
+    buf: &mut Vec<u8>,
+    deadline: Instant,
+    require_c: bool,
+) -> Result<WaitEnd, String> {
+    let mut cancel_phase = CancelPhase::None;
+    loop {
+        let text = String::from_utf8_lossy(buf);
         if let Some(marker) = find_done_marker(&text, &session.marker_nonce, session.last_seq.load(Ordering::Acquire), require_c) {
-            break done_outcome(&text, &session.marker_nonce, &marker, run_is_cancelled(session), timed_out);
+            return Ok(WaitEnd::Outcome(done_outcome(
+                &text,
+                &session.marker_nonce,
+                &marker,
+                run_is_cancelled(session),
+            )));
         }
         drop(text);
         if matches!(cancel_phase, CancelPhase::Kill(at) if at.elapsed() >= CANCEL_KILL_WAIT) {
-            break if timed_out { Outcome::Timeout } else { Outcome::Cancelled };
+            return Ok(WaitEnd::Outcome(Outcome::Cancelled));
         }
-        if !timed_out && started.elapsed() >= COMMAND_TIMEOUT && matches!(cancel_phase, CancelPhase::None) {
-            timed_out = true;
-            cancel_phase = advance_cancel(session, CancelPhase::None);
-        } else if run_is_cancelled(session) || !matches!(cancel_phase, CancelPhase::None) {
+        if run_is_cancelled(session) || !matches!(cancel_phase, CancelPhase::None) {
             cancel_phase = advance_cancel(session, cancel_phase);
+        } else if Instant::now() < deadline {
+            // keep waiting
+        } else if matches!(cancel_phase, CancelPhase::None) {
+            return Ok(WaitEnd::StillRunning);
         }
         if let Some(code) = child_exit_code(session) {
-            drain_capture(&rx, &mut buf);
-            let text = String::from_utf8_lossy(&buf);
+            drain_capture(rx, buf);
+            let text = String::from_utf8_lossy(buf);
             if let Some(marker) = find_done_marker(&text, &session.marker_nonce, session.last_seq.load(Ordering::Acquire), require_c) {
-                break done_outcome(&text, &session.marker_nonce, &marker, run_is_cancelled(session), timed_out);
+                return Ok(WaitEnd::Outcome(done_outcome(
+                    &text,
+                    &session.marker_nonce,
+                    &marker,
+                    run_is_cancelled(session),
+                )));
             }
-            break Outcome::Exited { code, timed_out };
+            return Ok(WaitEnd::Outcome(Outcome::Exited { code }));
         }
         match rx.recv_timeout(Duration::from_millis(200)) {
             Ok(chunk) => buf.extend_from_slice(&chunk),
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => {
-                drain_capture(&rx, &mut buf);
+                drain_capture(rx, buf);
                 let code = child_exit_code(session).unwrap_or(1);
-                break Outcome::Exited { code, timed_out };
+                return Ok(WaitEnd::Outcome(Outcome::Exited { code }));
             }
         }
-    };
+    }
+}
+
+fn finish_wait(
+    session: &Session,
+    command: &str,
+    buf: &[u8],
+    outcome: Outcome,
+) -> Result<AgentRunResult, String> {
     *lock(&session.capture)? = None;
-    let text = String::from_utf8_lossy(&buf).into_owned();
+    let text = String::from_utf8_lossy(buf).into_owned();
     if let Ok(mut raw) = session.last_raw.lock() {
         *raw = text.clone();
     }
@@ -1391,7 +1590,6 @@ fn run_marked(session: &Session, command: &str) -> Result<AgentRunResult, String
             seq,
             strip_echo,
             cancelled,
-            timed_out,
         } => {
             session.last_seq.store(seq, Ordering::Release);
             session.needs_sync.store(false, Ordering::Release);
@@ -1405,9 +1603,6 @@ fn run_marked(session: &Session, command: &str) -> Result<AgentRunResult, String
             if cancelled {
                 return Ok(cancelled_result(session, output, truncated, Some(cwd)));
             }
-            if timed_out {
-                return Ok(timeout_result(session, output, truncated, cwd));
-            }
             Ok(AgentRunResult {
                 output,
                 stderr: String::new(),
@@ -1415,34 +1610,50 @@ fn run_marked(session: &Session, command: &str) -> Result<AgentRunResult, String
                 exit_code: code,
                 timed_out: false,
                 truncated,
+                still_running: false,
+                elapsed_sec: 0,
             })
-        }
-        Outcome::Timeout => {
-            session.needs_sync.store(true, Ordering::Release);
-            let (output, truncated) = finish_output(&text, Some(command));
-            Ok(timeout_result(session, output, truncated, current_cwd(session)))
         }
         Outcome::Cancelled => {
             session.needs_sync.store(true, Ordering::Release);
             let (output, truncated) = finish_output(&text, Some(command));
             Ok(cancelled_result(session, output, truncated, None))
         }
-        Outcome::Exited { code, timed_out } => {
+        Outcome::Exited { code } => {
             session.needs_sync.store(false, Ordering::Release);
             let (output, truncated) = finish_output(&text, Some(command));
-            let mut stderr = SHELL_EXITED.to_string();
-            if timed_out {
-                stderr = format!("{} {SHELL_EXITED}", timeout_stderr());
-            }
             Ok(AgentRunResult {
                 output,
-                stderr,
+                stderr: SHELL_EXITED.to_string(),
                 cwd: current_cwd(session),
                 exit_code: code,
-                timed_out,
+                timed_out: false,
                 truncated,
+                still_running: false,
+                elapsed_sec: 0,
             })
         }
+    }
+}
+
+fn still_running_result(
+    session: &Session,
+    output: String,
+    truncated: bool,
+    started: Instant,
+) -> AgentRunResult {
+    let elapsed_sec = started.elapsed().as_secs();
+    AgentRunResult {
+        output,
+        stderr: format!(
+            "Command is still running after {elapsed_sec} seconds. It was not stopped. Tell the user in the chat that you are waiting because the script is still running, and say how long it has already run. Then emit <poll_command/> to check the result. Do not start another command and do not treat this as a failure."
+        ),
+        cwd: current_cwd(session),
+        exit_code: 0,
+        timed_out: false,
+        truncated,
+        still_running: true,
+        elapsed_sec,
     }
 }
 
@@ -1480,27 +1691,6 @@ fn drain_stale_marker(session: &Session, rx: &mpsc::Receiver<Vec<u8>>) {
         }
     }
     session.needs_sync.store(false, Ordering::Release);
-}
-
-fn timeout_stderr() -> String {
-    format!(
-        "TimeoutError: Command execution exceeded {} seconds limit and was terminated.",
-        COMMAND_TIMEOUT.as_secs()
-    )
-}
-
-fn timeout_result(session: &Session, output: String, truncated: bool, cwd: String) -> AgentRunResult {
-    if let Ok(mut last) = lock(&session.last_cwd) {
-        *last = cwd.clone();
-    }
-    AgentRunResult {
-        output,
-        stderr: timeout_stderr(),
-        cwd,
-        exit_code: EXIT_TIMEOUT,
-        timed_out: true,
-        truncated,
-    }
 }
 
 fn drain_capture(rx: &mpsc::Receiver<Vec<u8>>, buf: &mut Vec<u8>) {
@@ -1606,7 +1796,7 @@ fn find_command_start(text: &str, nonce: &str, before: usize) -> Option<usize> {
     region.rfind(&needle).map(|at| at + needle.len())
 }
 
-fn done_outcome(text: &str, nonce: &str, marker: &DoneMarker, cancelled: bool, timed_out: bool) -> Outcome {
+fn done_outcome(text: &str, nonce: &str, marker: &DoneMarker, cancelled: bool) -> Outcome {
     let (output_start, strip_echo) = match find_command_start(text, nonce, marker.start) {
         Some(start) => (start, false),
         None => (0, true),
@@ -1619,7 +1809,6 @@ fn done_outcome(text: &str, nonce: &str, marker: &DoneMarker, cancelled: bool, t
         seq: marker.seq,
         strip_echo,
         cancelled,
-        timed_out,
     }
 }
 
@@ -2019,6 +2208,7 @@ mod tests {
         assert!(env.contains(&("COMPOSE_PROGRESS", "plain")));
         assert!(env.contains(&("DOCKER_CLI_HINTS", "false")));
         assert!(env.contains(&("HISTFILE", "/dev/null")));
+        assert!(env.contains(&("AI_AGENT", "i-coder")));
     }
 
     #[test]
@@ -2105,6 +2295,77 @@ mod tests {
         assert_eq!(result.exit_code, super::EXIT_CANCELLED, "{result:?}");
         assert!(result.stderr.contains("cancelled"), "{}", result.stderr);
         super::leave_command(&session);
+
+        super::enter_command(&session, "after");
+        let again = super::run_marked(&session, "echo still-alive").expect("shell died");
+        super::leave_command(&session);
+        assert_eq!(again.exit_code, 0, "{again:?}");
+        assert!(again.output.contains("still-alive"), "{again:?}");
+    }
+
+    /// После короткого ожидания долгая команда жива; опрос забирает завершение.
+    #[cfg(unix)]
+    #[test]
+    fn long_command_yields_then_poll_collects_the_exit() {
+        let cwd = std::env::temp_dir();
+        let session = super::spawn_session(&cwd, 80, 24, true, "/bin/sh", &[], None, None, None).expect("pty");
+        struct Kill(std::sync::Arc<super::Session>);
+        impl Drop for Kill {
+            fn drop(&mut self) {
+                super::kill_session(&self.0);
+            }
+        }
+        let _kill = Kill(session.clone());
+
+        super::enter_command(&session, "warm");
+        let ready = super::run_marked(&session, "echo ready").expect("warm");
+        super::leave_command(&session);
+        assert!(ready.exit_code == 0 && ready.output.contains("ready"), "{ready:?}");
+
+        super::enter_command(&session, "long-run");
+        let first = super::run_marked_wait(&session, "sleep 2; echo done-late", std::time::Duration::from_millis(250))
+            .expect("yield");
+        assert!(first.still_running, "{first:?}");
+        assert!(!first.timed_out, "{first:?}");
+        assert!(super::has_pending(&session), "pending run missing");
+
+        let finished = super::poll_marked_wait(&session, std::time::Duration::from_secs(5)).expect("poll");
+        super::leave_command(&session);
+        assert!(!finished.still_running, "{finished:?}");
+        assert_eq!(finished.exit_code, 0, "{finished:?}");
+        assert!(finished.output.contains("done-late"), "{finished:?}");
+        assert!(!super::has_pending(&session), "pending run stayed");
+    }
+
+    /// Стоп во время ожидания опроса останавливает команду и оставляет оболочку.
+    #[cfg(unix)]
+    #[test]
+    fn cancel_stops_a_pending_command() {
+        let cwd = std::env::temp_dir();
+        let session = super::spawn_session(&cwd, 80, 24, true, "/bin/sh", &[], None, None, None).expect("pty");
+        struct Kill(std::sync::Arc<super::Session>);
+        impl Drop for Kill {
+            fn drop(&mut self) {
+                super::kill_session(&self.0);
+            }
+        }
+        let _kill = Kill(session.clone());
+
+        super::enter_command(&session, "warm");
+        let ready = super::run_marked(&session, "echo ready").expect("warm");
+        super::leave_command(&session);
+        assert!(ready.exit_code == 0 && ready.output.contains("ready"), "{ready:?}");
+
+        super::enter_command(&session, "pending-sleep");
+        let first = super::run_marked_wait(&session, "sleep 30", std::time::Duration::from_millis(250)).expect("yield");
+        assert!(first.still_running, "{first:?}");
+        if super::request_cancel(&session, "pending-sleep") {
+            super::write_intr(&session);
+        }
+        let stopped = super::poll_marked_wait(&session, std::time::Duration::from_secs(8)).expect("cancel poll");
+        super::leave_command(&session);
+        assert_eq!(stopped.exit_code, super::EXIT_CANCELLED, "{stopped:?}");
+        assert!(stopped.stderr.contains("cancelled"), "{}", stopped.stderr);
 
         super::enter_command(&session, "after");
         let again = super::run_marked(&session, "echo still-alive").expect("shell died");

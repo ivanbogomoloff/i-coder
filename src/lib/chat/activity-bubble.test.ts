@@ -13,6 +13,7 @@ import { recordAgentCreate, recordAgentEdit, resetAgentReview } from '../agent/a
 import type { DisplaySegment } from '../agent/display-segments';
 import {
   commandOutput,
+  commandStillRunning,
   commandText,
   editPreview,
   needsBubbleExpand,
@@ -73,6 +74,22 @@ describe('commandOutput', () => {
 
   it('keeps a plain error result', () => {
     expect(commandOutput('Error (run_command): refused')).toBe('Error (run_command): refused');
+  });
+
+  it('shows partial output and hides the host wait instruction while the command is running', () => {
+    const xml = [
+      '<tool_response>',
+      '  <status>running</status>',
+      '  <elapsed_sec>60</elapsed_sec>',
+      '  <command>npm install</command>',
+      '  <cwd>/proj</cwd>',
+      '  <exit_code>0</exit_code>',
+      '  <stdout><![CDATA[added 12 packages]]></stdout>',
+      '  <stderr><![CDATA[Command is still running after 60 seconds.]]></stderr>',
+      '</tool_response>',
+    ].join('\n');
+    expect(commandStillRunning(xml)).toBe(true);
+    expect(commandOutput(xml)).toBe('added 12 packages');
   });
 });
 

@@ -31,7 +31,13 @@ import { parentDirOf } from '../fs/tree-patch';
 // import { isEnvFilePath, maskEnvFileContent } from '../llm/context-filter';
 import { isParsedDocumentPath, parseDocumentBytes } from '../parse/parse-document';
 import { isProjectSearchAvailable, searchProject } from '../search/project-search';
-import { agentTerminalCwd, runAgentCommand, type AgentRunOutcome } from '../terminal/agent-run';
+import {
+  agentTerminalCwd,
+  pendingAgentCommand,
+  pollAgentCommand,
+  runAgentCommand,
+  type AgentRunOutcome,
+} from '../terminal/agent-run';
 import { checkCommandPaths } from '../terminal/path-guard';
 import type { SearchHit } from '../search/types';
 import { conflictEditRejection } from '../git/merge/conflict-edit';
@@ -74,6 +80,8 @@ export type XmlAction =
   | { type: 'rename_file'; from: string; to: string }
   /** Terminal mode only: one shell command in the agent PTY. Runs through the Rust gate. */
   | { type: 'run_command'; command: string }
+  /** Terminal mode only: wait for the command that is already running. */
+  | { type: 'poll_command' }
   /** HTTP chat: run one request from the bound `.http` file. */
   | { type: 'http_request'; path: string; line: number; needBody: boolean }
   /** Database chat: run one statement in the connection's SQL editor. */
@@ -136,6 +144,7 @@ export function actionPathLabel(action: XmlAction): string {
   if (action.type === 'run_command') {
     return action.command.length > 120 ? `${action.command.slice(0, 117)}...` : action.command;
   }
+  if (action.type === 'poll_command') return '';
   if (action.type === 'search_code') return action.pathFilter ?? '';
   if (action.type === 'db') return action.conn;
   if (action.type === 'web_search') return action.query;
@@ -395,7 +404,7 @@ export { rewriteDsmlCalls } from './dsml';
  * Parse assistant XML protocol reply into thought + actions (document order).
  */
 const PROTOCOL_TAG_RE =
-  /<(create_file|edit_file|edit_script|read_file|search_code|list_directory|delete_directory|delete_file|rename_file|http_request|db|web_search|fetch_page_text|use_mcp_tool|browser_navigate|browser_snapshot|browser_click|browser_type|browser_key|browser_scroll|switch_mode)\b([^>]*?)(?:\/>|>([\s\S]*?)<\/\1>)/gi;
+  /<(create_file|edit_file|edit_script|read_file|search_code|list_directory|delete_directory|delete_file|rename_file|http_request|db|web_search|fetch_page_text|use_mcp_tool|browser_navigate|browser_snapshot|browser_click|browser_type|browser_key|browser_scroll|switch_mode|poll_command)\b([^>]*?)(?:\/>|>([\s\S]*?)<\/\1>)/gi;
 
 const AUTOMATION_FILE_WRITES = new Set([
   'create_file',
@@ -640,6 +649,8 @@ export function parseXmlActions(raw: string, opts?: ParseXmlOptions): ParsedXmlR
             to: assertSafePath(toRaw),
           },
         });
+      } else if (kind === 'poll_command') {
+        ordered.push({ at: m.index, action: { type: 'poll_command' } });
       }
     } catch (e) {
       const detail = e instanceof Error ? e.message : String(e);
@@ -660,7 +671,7 @@ export function parseXmlActions(raw: string, opts?: ParseXmlOptions): ParsedXmlR
   const actions = ordered.map((item) => item.action);
 
   // A command turn is never final: the command runs first, then the model reports.
-  const isCommandTurn = actions.some((a) => a.type === 'run_command');
+  const isCommandTurn = actions.some((a) => a.type === 'run_command' || a.type === 'poll_command');
   return { thought, actions, stages, done: isCommandTurn ? false : done, parseErrors };
 }
 
@@ -737,7 +748,7 @@ export function cutHallucinatedToolMarkup(text: string): string {
  */
 export function truncateAfterRunCommand(text: string): string {
   text = cutHallucinatedToolMarkup(text);
-  if (!/<run_command\b/i.test(text)) return text;
+  if (!/<run_command\b/i.test(text) && !/<poll_command\b/i.test(text)) return text;
   let lastEnd = -1;
   const tagRe = new RegExp(PROTOCOL_TAG_RE.source, 'gi');
   let tag: RegExpExecArray | null;
@@ -1081,15 +1092,21 @@ export function formatToolResponse(fields: ToolResponseFields): string {
   return lines.join('\n');
 }
 
-/** Result of a command that ran. Timeout and refusal text arrive in `stderr` from the host. */
+/** Result of a command that ran. Refusal, still-running and cancel text arrive in `stderr` from the host. */
 export function formatRunCommandResult(command: string, run: AgentRunOutcome): string {
-  return formatToolResponse({
+  const xml = formatToolResponse({
     command,
     cwd: run.cwd,
     exitCode: run.exitCode,
     stdout: run.output,
     stderr: run.stderr,
   });
+  if (!run.stillRunning) return xml;
+  const elapsed = Number.isFinite(run.elapsedSec) ? Math.max(0, Math.floor(run.elapsedSec ?? 0)) : 0;
+  return xml.replace(
+    '<tool_response>',
+    `<tool_response>\n  <status>running</status>\n  <elapsed_sec>${elapsed}</elapsed_sec>`,
+  );
 }
 
 const EXPLORE_ACTIONS = new Set([
@@ -1110,6 +1127,30 @@ function isAbortError(e: unknown): boolean {
     (e instanceof DOMException && e.name === 'AbortError') ||
     (e instanceof Error && e.name === 'AbortError')
   );
+}
+
+async function cancelledPollCommandResult(ctx: XmlExecContext): Promise<XmlExecResult> {
+  let cwd = ctx.fs.rootPath ?? '';
+  let command = 'poll_command';
+  try {
+    if (ctx.fs.rootPath) {
+      cwd = await agentTerminalCwd(ctx.fs.rootPath);
+      command = (await pendingAgentCommand(ctx.fs.rootPath)) || command;
+    }
+  } catch {
+    /* Keep the project root when the terminal cwd is unavailable after stop. */
+  }
+  return {
+    toolName: 'poll_command',
+    path: command === 'poll_command' ? undefined : command,
+    content: formatToolResponse({
+      command,
+      cwd,
+      exitCode: 130,
+      stdout: '',
+      stderr: 'Command cancelled by the user.',
+    }),
+  };
 }
 
 async function cancelledRunCommandResult(
@@ -1148,6 +1189,8 @@ export async function executeXmlActions(
     if (ctx.signal?.aborted) {
       if (action.type === 'run_command') {
         results.push(await cancelledRunCommandResult(action, ctx));
+      } else if (action.type === 'poll_command') {
+        results.push(await cancelledPollCommandResult(ctx));
       }
       break;
     }
@@ -1230,6 +1273,16 @@ export async function executeXmlActions(
           toolName: 'run_command',
           path: actionPathLabel(action),
           content: 'Error (run_command): команда доступна только в режиме «Агент (Терминал)».',
+        });
+        continue;
+      }
+    }
+
+    if (action.type === 'poll_command') {
+      if (ctx.mode !== 'terminal') {
+        results.push({
+          toolName: 'poll_command',
+          content: 'Error (poll_command): опрос доступен только в режиме «Агент (Терминал)».',
         });
         continue;
       }
@@ -1758,7 +1811,23 @@ export async function executeXmlActions(
             path: actionPathLabel(action),
             content: formatRunCommandResult(action.command, run),
           });
-          if (run.exitCode !== 0) commandFailed = true;
+          if (!run.stillRunning && run.exitCode !== 0) commandFailed = true;
+          break;
+        }
+        case 'poll_command': {
+          const rootPath = ctx.fs.rootPath;
+          if (!rootPath) {
+            throw new Error('терминал доступен только для локальной папки проекта');
+          }
+          const command = (await pendingAgentCommand(rootPath)) || 'poll_command';
+          const run = await pollAgentCommand(rootPath, ctx.sessionId, ctx.signal);
+          await ctx.onFsChanged();
+          results.push({
+            toolName: 'poll_command',
+            path: command === 'poll_command' ? undefined : command,
+            content: formatRunCommandResult(command, run),
+          });
+          if (!run.stillRunning && run.exitCode !== 0) commandFailed = true;
           break;
         }
       }
@@ -1766,6 +1835,8 @@ export async function executeXmlActions(
       if (isAbortError(e) || ctx.signal?.aborted) {
         if (action.type === 'run_command') {
           results.push(await cancelledRunCommandResult(action, ctx));
+        } else if (action.type === 'poll_command') {
+          results.push(await cancelledPollCommandResult(ctx));
         } else {
           const label = actionPathLabel(action);
           results.push({
@@ -1798,7 +1869,7 @@ export async function executeXmlActions(
         content = `Error (${action.type} ${label}): ${detail}`;
       }
 
-      if (action.type === 'run_command') commandFailed = true;
+      if (action.type === 'run_command' || action.type === 'poll_command') commandFailed = true;
       results.push({
         toolName: action.type,
         path: label,

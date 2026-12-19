@@ -18,7 +18,7 @@ const EXPLORE_ACTIONS = new Set([
   'use_mcp_tool',
 ]);
 
-const TERMINAL_ACTIONS = new Set(['run_command']);
+const TERMINAL_ACTIONS = new Set(['run_command', 'poll_command']);
 
 const BROWSER_ACTIONS = new Set([
   'browser_navigate',
@@ -59,6 +59,7 @@ const STATUS_VERB_KEYS: Record<string, string> = {
   delete_directory: 'chat.activity.verb.deleteDirectory',
   rename_file: 'chat.activity.verb.renameFile',
   run_command: 'chat.activity.verb.runCommand',
+  poll_command: 'chat.activity.verb.runCommand',
   browser_navigate: 'chat.activity.verb.browserNavigate',
   browser_snapshot: 'chat.activity.verb.browserSnapshot',
   browser_click: 'chat.activity.verb.browserClick',
