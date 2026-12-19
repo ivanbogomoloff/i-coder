@@ -1805,7 +1805,8 @@ export async function executeXmlActions(
           }
           const run = await runAgentCommand(rootPath, action.command, ctx.sessionId, ctx.signal);
           // Any command can create, move or delete files (rm, mv, mkdir), and the terminal sends no other signal.
-          await ctx.onFsChanged();
+          // Пока команда ещё идёт, дерево не перечитываем: poll повторяет это каждые ~30 с.
+          if (!run.stillRunning) await ctx.onFsChanged();
           results.push({
             toolName: 'run_command',
             path: actionPathLabel(action),
@@ -1821,7 +1822,7 @@ export async function executeXmlActions(
           }
           const command = (await pendingAgentCommand(rootPath)) || 'poll_command';
           const run = await pollAgentCommand(rootPath, ctx.sessionId, ctx.signal);
-          await ctx.onFsChanged();
+          if (!run.stillRunning) await ctx.onFsChanged();
           results.push({
             toolName: 'poll_command',
             path: command === 'poll_command' ? undefined : command,

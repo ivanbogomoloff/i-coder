@@ -6,6 +6,8 @@ import { lineChangeCounts } from '../git/line-diff';
 import { unifiedDiff } from '../git/unified-diff';
 
 export const ACTIVITY_PREVIEW_LINES = 6;
+/** Approximate wrap width of the activity preview at chat-panel size. */
+export const ACTIVITY_PREVIEW_WRAP_CHARS = 72;
 
 export type ActivityAction = Extract<DisplaySegment, { kind: 'action' }>;
 
@@ -62,8 +64,21 @@ export function lineCount(text: string): number {
   return text.split('\n').length;
 }
 
+/** Visual lines after wrapping long rows, so a one-paragraph page still overflows the preview. */
+export function previewLineCount(
+  text: string,
+  wrapChars = ACTIVITY_PREVIEW_WRAP_CHARS,
+): number {
+  if (!text) return 0;
+  const width = Math.max(1, wrapChars);
+  return text.split('\n').reduce((sum, line) => {
+    if (!line) return sum + 1;
+    return sum + Math.max(1, Math.ceil(line.length / width));
+  }, 0);
+}
+
 export function needsBubbleExpand(parts: string[], limit = ACTIVITY_PREVIEW_LINES): boolean {
-  return parts.reduce((sum, part) => sum + lineCount(part), 0) > limit;
+  return parts.reduce((sum, part) => sum + previewLineCount(part), 0) > limit;
 }
 
 function parseUnifiedRows(diff: string): DiffPreviewRow[] {
@@ -159,6 +174,7 @@ export function otherActionText(seg: ActivityAction, result?: ChatMessage): stri
     return withResult(search.title || search.query || seg.path || '', result);
   }
   const body = seg.body.replace(/^\r?\n/, '').replace(/\r?\n$/, '').trim();
+  if (seg.name === 'fetch_page_text') return withResult(body, result);
   const head = (seg.path ?? '').trim();
   return withResult([head, body].filter(Boolean).join('\n'), result);
 }

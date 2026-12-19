@@ -1,13 +1,9 @@
 <script lang="ts">
-  import { getWorkspace, revealTreePath } from '../lib/fs/store';
+  import { revealTreePath } from '../lib/fs/store';
   import { showTab } from '../lib/fs/editor';
   import { stripCodeIndexBlocks } from '../lib/agent/code-index-block';
   import { openSessionDbQuery } from '../lib/db/agent-run';
-  import { workspaceRootOf } from '../lib/fs/preview';
-  import { isDesktop } from '../lib/platform/detect';
-  import { openTerminal, writeTerminal } from '../lib/terminal/sessions';
   import { pendingIndexSearch } from '../lib/stores/index-search';
-  import { ui } from '../lib/stores/app';
   import { intlLocale, locale, t } from '../lib/i18n';
   import { focusExistingPlanTab, openArchivedPlan, planState } from '../lib/stores/plan';
   import { getArchivedPlan, planArchiveIds } from '../lib/stores/plan-archive';
@@ -406,22 +402,17 @@
     }).catch((error: unknown) => console.warn('open sql', error));
   }
 
-  async function openReviewedCommand(command: string) {
-    if (!interactive) return;
+  async function copyReviewedCommand(command: string) {
     const text = command.trim();
-    if (!isDesktop() || !text) return;
-    const fs = getWorkspace();
-    const cwd = workspaceRootOf(
-      fs && 'rootPath' in fs && typeof fs.rootPath === 'string' ? { rootPath: fs.rootPath } : null,
-    );
-    if (!cwd) return;
-    ui.update((u) => ({ ...u, terminalVisible: true }));
+    if (!text) {
+      onToast($t('chat.toast.nothingToCopy'));
+      return;
+    }
     try {
-      const id = await openTerminal({ kind: 'user', cwd, title: $t('chat.terminal.commandTitle') });
-      await new Promise((resolve) => setTimeout(resolve, 30));
-      writeTerminal(id, text);
-    } catch (error) {
-      console.warn('open command', error);
+      await navigator.clipboard.writeText(text);
+      onToast($t('chat.code.copied'));
+    } catch (e) {
+      reportToastError(onToast, e);
     }
   }
 
@@ -863,12 +854,9 @@
                     {output}
                     status={running ? $t('chat.activity.commandRunning') : ''}
                     canExpand={needsBubbleExpand([command, output])}
-                    headerActionLabel={$t('chat.activity.openInTerminal')}
-                    onHeaderAction={
-                      interactive && isDesktop()
-                        ? () => void openReviewedCommand(command)
-                        : undefined
-                    }
+                    headerActionLabel={$t('chat.action.copy')}
+                    headerActionIcon
+                    onHeaderAction={() => void copyReviewedCommand(command)}
                   />
                 {:else if DIR_REVEAL_ACTIONS.has(seg.name)}
                   {@const listing = block.result?.content?.trim() ?? ''}
@@ -895,8 +883,12 @@
                 {:else}
                   {@const sql = seg.name === 'db' ? dbQueryText(seg.attrs, seg.body) : ''}
                   {@const payload = otherActionText(seg, block.result)}
+                  {@const urlTitle =
+                    seg.name === 'fetch_page_text' && seg.path
+                      ? $t('chat.activity.urlRequest', { url: seg.path })
+                      : ''}
                   <ChatActivityBubble
-                    title={seg.path || actionTip(seg.name, seg.incomplete)}
+                    title={urlTitle || seg.path || actionTip(seg.name, seg.incomplete)}
                     titleHint={payload}
                     code={payload}
                     language={actionLang(seg)}

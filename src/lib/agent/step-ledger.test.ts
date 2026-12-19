@@ -7,6 +7,7 @@ import {
   isFailedCommandResult,
   isSelfCorrectionStep,
   stepKindFromTools,
+  toolStepFingerprint,
 } from './step-ledger';
 
 describe('classifyModelStep', () => {
@@ -217,5 +218,16 @@ describe('formatStepStop', () => {
         ru: false,
       }),
     ).toContain('The run stopped because the actions looped (8 of 8)');
+  });
+});
+
+describe('toolStepFingerprint', () => {
+  it('treats still-running polls as the same step when only elapsed seconds change', () => {
+    const poll = (elapsed: number) => ({
+      toolName: 'poll_command',
+      path: 'npm install',
+      content: `<tool_response>\n  <status>running</status>\n  <elapsed_sec>${elapsed}</elapsed_sec>\n  <command>npm install</command>\n  <stdout><![CDATA[partial]]></stdout>\n  <stderr><![CDATA[Command is still running after ${elapsed} seconds.]]></stderr>\n</tool_response>`,
+    });
+    expect(toolStepFingerprint([poll(60)])).toBe(toolStepFingerprint([poll(90)]));
   });
 });

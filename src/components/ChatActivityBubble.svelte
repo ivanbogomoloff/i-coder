@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ChevronDown, ChevronUp } from 'lucide-svelte';
+  import { ChevronDown, ChevronUp, Copy } from 'lucide-svelte';
   import { t } from '../lib/i18n';
   import {
     ACTIVITY_PREVIEW_LINES,
@@ -20,6 +20,7 @@
     status = '',
     canExpand = false,
     headerActionLabel = '',
+    headerActionIcon = false,
     onTitle,
     onHeaderAction,
     onDiff,
@@ -36,12 +37,14 @@
     status?: string;
     canExpand?: boolean;
     headerActionLabel?: string;
+    headerActionIcon?: boolean;
     onTitle?: () => void;
     onHeaderAction?: () => void;
     onDiff?: () => void;
   } = $props();
 
   let expanded = $state(false);
+  const codeExpanded = $derived(expanded || !canExpand);
   const shownRows = $derived(
     expanded ? diffRows : diffRows.filter((row) => row.kind !== 'meta').slice(0, ACTIVITY_PREVIEW_LINES),
   );
@@ -74,9 +77,21 @@
         </button>
       {/if}
       {#if onHeaderAction && headerActionLabel}
-        <button class="bubble-btn" type="button" onclick={onHeaderAction}>
-          {headerActionLabel}
-        </button>
+        {#if headerActionIcon}
+          <button
+            class="bubble-icon-btn"
+            type="button"
+            title={headerActionLabel}
+            aria-label={headerActionLabel}
+            onclick={onHeaderAction}
+          >
+            <Copy size={14} />
+          </button>
+        {:else}
+          <button class="bubble-btn" type="button" onclick={onHeaderAction}>
+            {headerActionLabel}
+          </button>
+        {/if}
       {/if}
     </span>
   </header>
@@ -92,7 +107,7 @@
         {/each}
       </div>
     {:else if code}
-      <ChatHighlightedCode {code} {language} {path} {expanded} />
+      <ChatHighlightedCode {code} {language} {path} expanded={codeExpanded} />
     {/if}
     {#if status}
       <p class="bubble-status">{status}</p>
@@ -194,6 +209,26 @@
 
   .bubble-btn:hover {
     border-color: var(--accent);
+  }
+
+  .bubble-icon-btn {
+    appearance: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.4rem;
+    height: 1.4rem;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--fg-muted);
+    cursor: pointer;
+  }
+
+  .bubble-icon-btn:hover {
+    color: var(--fg);
+    background: color-mix(in srgb, var(--fg) 8%, transparent);
   }
 
   .bubble-body {

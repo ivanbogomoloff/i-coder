@@ -762,6 +762,7 @@ __ic_pre() {
 __ic_post() {
   local ec=$?
   HISTFILE=/dev/null
+  unsetopt banghist
   export AI_AGENT=i-coder
   ICODER_SEQ=$(( ${ICODER_SEQ:-0} + 1 ))
   printf '\033]633;IC:%s:D:%d:%d:%s\007' "$ICODER_NONCE" "$ICODER_SEQ" "$ec" "$PWD"
@@ -770,6 +771,7 @@ __ic_post() {
 __ic_install() {
   typeset -g PROMPT_EOL_MARK=''
   typeset -g HISTFILE=/dev/null
+  unsetopt banghist
   export AI_AGENT=i-coder
   typeset -ga preexec_functions
   typeset -ga precmd_functions
@@ -846,6 +848,7 @@ fi
 __ic_post() {
   local ec=$?
   HISTFILE=/dev/null
+  set +H
   export AI_AGENT=i-coder
   ICODER_SEQ=$(( ${ICODER_SEQ:-0} + 1 ))
   printf '\033]633;IC:%s:D:%d:%d:%s\007' "$ICODER_NONCE" "$ICODER_SEQ" "$ec" "$PWD"
@@ -853,6 +856,7 @@ __ic_post() {
 }
 PS0="$(printf '\033]633;IC:%s:C\007' "$ICODER_NONCE")"
 HISTFILE=/dev/null
+set +H
 export AI_AGENT=i-coder
 if declare -p PROMPT_COMMAND 2>/dev/null | grep -q 'declare -a'; then
   PROMPT_COMMAND=(__ic_post "${PROMPT_COMMAND[@]}")
@@ -1523,17 +1527,11 @@ fn wait_for_marker(
     require_c: bool,
 ) -> Result<WaitEnd, String> {
     let mut cancel_phase = CancelPhase::None;
+    let mut last_data = Instant::now();
     loop {
-        let text = String::from_utf8_lossy(buf);
-        if let Some(marker) = find_done_marker(&text, &session.marker_nonce, session.last_seq.load(Ordering::Acquire), require_c) {
-            return Ok(WaitEnd::Outcome(done_outcome(
-                &text,
-                &session.marker_nonce,
-                &marker,
-                run_is_cancelled(session),
-            )));
+        if let Some(done) = completed_marker(session, buf, require_c, last_data) {
+            return Ok(WaitEnd::Outcome(done));
         }
-        drop(text);
         if matches!(cancel_phase, CancelPhase::Kill(at) if at.elapsed() >= CANCEL_KILL_WAIT) {
             return Ok(WaitEnd::Outcome(Outcome::Cancelled));
         }
@@ -1542,31 +1540,87 @@ fn wait_for_marker(
         } else if Instant::now() < deadline {
             // keep waiting
         } else if matches!(cancel_phase, CancelPhase::None) {
-            return Ok(WaitEnd::StillRunning);
+            // D без C уже в буфере: строка отвергнута до preexec, ждём тишину, а не still_running.
+            if !(require_c && rejected_line_marker(session, buf).is_some() && last_data.elapsed() < HOOK_SETTLE)
+            {
+                return Ok(WaitEnd::StillRunning);
+            }
         }
         if let Some(code) = child_exit_code(session) {
             drain_capture(rx, buf);
-            let text = String::from_utf8_lossy(buf);
-            if let Some(marker) = find_done_marker(&text, &session.marker_nonce, session.last_seq.load(Ordering::Acquire), require_c) {
-                return Ok(WaitEnd::Outcome(done_outcome(
-                    &text,
-                    &session.marker_nonce,
-                    &marker,
-                    run_is_cancelled(session),
-                )));
+            if let Some(done) = completed_marker(session, buf, require_c, last_data) {
+                return Ok(WaitEnd::Outcome(done));
+            }
+            if require_c {
+                if let Some(marker) = rejected_line_marker(session, buf) {
+                    let text = String::from_utf8_lossy(buf);
+                    return Ok(WaitEnd::Outcome(done_outcome(
+                        &text,
+                        &session.marker_nonce,
+                        &marker,
+                        run_is_cancelled(session),
+                    )));
+                }
             }
             return Ok(WaitEnd::Outcome(Outcome::Exited { code }));
         }
         match rx.recv_timeout(Duration::from_millis(200)) {
-            Ok(chunk) => buf.extend_from_slice(&chunk),
+            Ok(chunk) => {
+                buf.extend_from_slice(&chunk);
+                last_data = Instant::now();
+            }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => {
                 drain_capture(rx, buf);
+                if let Some(done) = completed_marker(session, buf, require_c, Instant::now() - HOOK_SETTLE)
+                {
+                    return Ok(WaitEnd::Outcome(done));
+                }
                 let code = child_exit_code(session).unwrap_or(1);
                 return Ok(WaitEnd::Outcome(Outcome::Exited { code }));
             }
         }
     }
+}
+
+/// Маркер D этой команды. Если оболочка ждёт C, D без C принимаем только после тишины: строка отвергнута до preexec.
+fn completed_marker(
+    session: &Session,
+    buf: &[u8],
+    require_c: bool,
+    last_data: Instant,
+) -> Option<Outcome> {
+    let text = String::from_utf8_lossy(buf);
+    let min_seq = session.last_seq.load(Ordering::Acquire);
+    if let Some(marker) = find_done_marker(&text, &session.marker_nonce, min_seq, require_c) {
+        return Some(done_outcome(
+            &text,
+            &session.marker_nonce,
+            &marker,
+            run_is_cancelled(session),
+        ));
+    }
+    if !require_c || last_data.elapsed() < HOOK_SETTLE {
+        return None;
+    }
+    let marker = rejected_line_marker(session, buf)?;
+    Some(done_outcome(
+        &text,
+        &session.marker_nonce,
+        &marker,
+        run_is_cancelled(session),
+    ))
+}
+
+/// D новее last_seq без предшествующего C: history expansion, parse error и похожий отказ до preexec.
+fn rejected_line_marker(session: &Session, buf: &[u8]) -> Option<DoneMarker> {
+    let text = String::from_utf8_lossy(buf);
+    let min_seq = session.last_seq.load(Ordering::Acquire);
+    let marker = find_done_marker(&text, &session.marker_nonce, min_seq, false)?;
+    if find_command_start(&text, &session.marker_nonce, marker.start).is_some() {
+        return None;
+    }
+    Some(marker)
 }
 
 fn finish_wait(
@@ -2612,5 +2666,81 @@ mod tests {
             assert!(!dir.exists(), "integration dir was left behind: {}", dir.display());
         }
         let _ = std::fs::remove_dir_all(&user);
+    }
+
+    /// `!` в glob не должен раскрываться как history: иначе zsh обрывает строку до preexec.
+    #[cfg(unix)]
+    #[test]
+    fn zsh_bang_in_glob_is_not_history_expansion() {
+        let shell = ["/bin/zsh", "/usr/bin/zsh"].into_iter().find(|path| std::path::Path::new(path).is_file());
+        let Some(shell) = shell else {
+            return;
+        };
+        let cwd = std::env::temp_dir();
+        let session = super::spawn_session(&cwd, 80, 24, true, shell, &["-f"], None, None, None).expect("pty");
+        struct Kill(std::sync::Arc<super::Session>);
+        impl Drop for Kill {
+            fn drop(&mut self) {
+                super::kill_session(&self.0);
+            }
+        }
+        let _kill = Kill(session.clone());
+        assert!(session.marker_hook.load(std::sync::atomic::Ordering::Acquire), "hook");
+
+        super::enter_command(&session, "bang");
+        let printed = super::run_marked(&session, "print -r -- 'bang-ok!'").expect("bang");
+        super::leave_command(&session);
+        assert!(!printed.still_running, "{printed:?}");
+        assert_eq!(printed.exit_code, 0, "{printed:?}");
+        assert!(printed.output.contains("bang-ok!"), "{printed:?}");
+        assert!(!printed.output.contains("event not found"), "{printed:?}");
+
+        super::enter_command(&session, "glob");
+        let glob = super::run_marked_wait(
+            &session,
+            "mv /tmp/icoder-missing-xyz/.[!.]* .",
+            std::time::Duration::from_secs(3),
+        )
+        .expect("glob");
+        super::leave_command(&session);
+        assert!(!glob.still_running, "{glob:?}");
+        assert_ne!(glob.exit_code, 0, "{glob:?}");
+        assert!(!glob.output.contains("event not found"), "{glob:?}");
+    }
+
+    /// Parse error zsh не зовёт preexec: D без C всё равно закрывает команду, следующая выполняется.
+    #[cfg(unix)]
+    #[test]
+    fn zsh_parse_error_completes_without_hanging() {
+        let shell = ["/bin/zsh", "/usr/bin/zsh"].into_iter().find(|path| std::path::Path::new(path).is_file());
+        let Some(shell) = shell else {
+            return;
+        };
+        let cwd = std::env::temp_dir();
+        let session = super::spawn_session(&cwd, 80, 24, true, shell, &["-f"], None, None, None).expect("pty");
+        struct Kill(std::sync::Arc<super::Session>);
+        impl Drop for Kill {
+            fn drop(&mut self) {
+                super::kill_session(&self.0);
+            }
+        }
+        let _kill = Kill(session.clone());
+        assert!(session.marker_hook.load(std::sync::atomic::Ordering::Acquire), "hook");
+
+        super::enter_command(&session, "parse");
+        let failed = super::run_marked_wait(&session, ")", std::time::Duration::from_secs(3)).expect("parse");
+        super::leave_command(&session);
+        assert!(!failed.still_running, "{failed:?}");
+        assert_ne!(failed.exit_code, 0, "{failed:?}");
+        assert!(
+            failed.output.contains("parse error"),
+            "diagnostic was dropped: {failed:?}"
+        );
+
+        super::enter_command(&session, "after");
+        let again = super::run_marked(&session, "echo still-alive").expect("shell died");
+        super::leave_command(&session);
+        assert_eq!(again.exit_code, 0, "{again:?}");
+        assert!(again.output.contains("still-alive"), "{again:?}");
     }
 }

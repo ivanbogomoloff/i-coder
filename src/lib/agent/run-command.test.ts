@@ -445,6 +445,44 @@ describe('<run_command> execution gating', () => {
     expect(result.content).toContain('<elapsed_sec>60</elapsed_sec>');
   });
 
+  it('does not refresh the tree while a command is still running', async () => {
+    runMock.mockResolvedValueOnce({
+      output: 'partial',
+      stderr: 'Command is still running after 60 seconds.',
+      cwd: '/tmp/proj',
+      exitCode: 0,
+      timedOut: false,
+      truncated: false,
+      stillRunning: true,
+      elapsedSec: 60,
+    });
+    const onFsChanged = vi.fn(async () => {});
+    await executeXmlActions([{ type: 'run_command', command: 'npm install' }], {
+      ...ctxFor('terminal'),
+      onFsChanged,
+    });
+    expect(onFsChanged).not.toHaveBeenCalled();
+  });
+
+  it('does not refresh the tree while a poll is still running', async () => {
+    pollMock.mockResolvedValueOnce({
+      output: 'partial',
+      stderr: 'Command is still running after 90 seconds.',
+      cwd: '/tmp/proj',
+      exitCode: 0,
+      timedOut: false,
+      truncated: false,
+      stillRunning: true,
+      elapsedSec: 90,
+    });
+    const onFsChanged = vi.fn(async () => {});
+    await executeXmlActions([{ type: 'poll_command' }], {
+      ...ctxFor('terminal'),
+      onFsChanged,
+    });
+    expect(onFsChanged).not.toHaveBeenCalled();
+  });
+
   it('polls the running command in terminal mode', async () => {
     const [result] = await executeXmlActions([{ type: 'poll_command' }], ctxFor('terminal'));
     expect(pollMock).toHaveBeenCalledWith('/tmp/proj', 'chat-1', undefined);

@@ -48,7 +48,7 @@ import { openFileTab } from '../fs/editor';
 import { PHASE1_PLAN_SYSTEM_NOTE, PHASE2_EXECUTION_SYSTEM_NOTE } from './system-prompt';
 
 const desktopEnv = vi.hoisted(() => ({ on: false }));
-const pendingAgent = vi.hoisted(() => ({ command: '', polls: 0 }));
+const pendingAgent = vi.hoisted(() => ({ command: '', polls: 0, varyOutput: false }));
 
 vi.mock('../platform/detect', () => ({
   isDesktop: () => desktopEnv.on,
@@ -64,7 +64,7 @@ vi.mock('../terminal/agent-run', async (importOriginal) => {
     pollAgentCommand: async () => {
       pendingAgent.polls += 1;
       return {
-        output: '',
+        output: pendingAgent.varyOutput ? `tick ${pendingAgent.polls}` : '',
         stderr: `Command is still running after ${pendingAgent.polls * 30} seconds.`,
         cwd: '/proj',
         exitCode: 0,
@@ -2742,6 +2742,7 @@ describe('running agent command wait', () => {
     desktopEnv.on = true;
     pendingAgent.command = 'laravel new _tmpapp';
     pendingAgent.polls = 0;
+    pendingAgent.varyOutput = false;
     const m = fakeModel({ replyLanguage: 'en' });
     models.set([m]);
     activeModelId.set(m.id);
@@ -2753,6 +2754,7 @@ describe('running agent command wait', () => {
     desktopEnv.on = false;
     pendingAgent.command = '';
     pendingAgent.polls = 0;
+    pendingAgent.varyOutput = false;
   });
 
   it('does not finish on done while the agent command is still running', async () => {
@@ -2792,8 +2794,27 @@ describe('running agent command wait', () => {
     expect(second).toContain('<poll_command/>');
   });
 
+  it('stops a still-running poll loop even when elapsed seconds change', async () => {
+    desktopEnv.on = true;
+    chatMode.set('terminal');
+    pendingAgent.command = 'npm install';
+    const m = customModel(12);
+    models.set([m]);
+    activeModelId.set(m.id);
+    mockStreamText.mockImplementation(() =>
+      reply('<thought>Waiting.</thought>\nStill running.\n<poll_command/>'),
+    );
+
+    await runAgent('install laravel', hooks);
+
+    expect(mockStreamText.mock.calls.length).toBe(3);
+    const stop = get(messages).find((msg) => msg.role === 'error' && msg.stepLimit);
+    expect(stop?.content).toContain('looped');
+  });
+
   it('stops after the extra wait budget if the command is still running', async () => {
     chatMode.set('terminal');
+    pendingAgent.varyOutput = true;
     const m = customModel(1);
     models.set([m]);
     activeModelId.set(m.id);

@@ -148,11 +148,38 @@ describe('otherActionText', () => {
     expect(text).toContain('src/a.ts:1: agent');
     expect(text).not.toContain('<search_code');
   });
+
+  it('keeps the fetched page body and does not repeat the URL', () => {
+    const text = otherActionText(
+      action({
+        name: 'fetch_page_text',
+        path: 'https://laravel.com/for/agents',
+        attrs: 'url="https://laravel.com/for/agents"',
+      }),
+      {
+        id: 't2',
+        role: 'tool',
+        content: 'РЕЗУЛЬТАТ fetch_page_text url="https://laravel.com/for/agents":\n\n# Laravel for Agents',
+        createdAt: 1,
+      },
+    );
+    expect(text).toContain('# Laravel for Agents');
+    expect(text.startsWith('https://laravel.com/for/agents')).toBe(false);
+  });
 });
 
 describe('needsBubbleExpand', () => {
   it('asks for the bottom chevron only when the preview overflows', () => {
     expect(needsBubbleExpand(['one line'])).toBe(false);
     expect(needsBubbleExpand(['a\nb\nc\nd\ne\nf\ng'])).toBe(true);
+  });
+
+  it('asks for the chevron when a long page reply wraps past the preview', () => {
+    const page = [
+      'РЕЗУЛЬТАТ fetch_page_text url="https://laravel.com/for/agents":',
+      '',
+      '# Laravel for Agents This page is for AI coding agents that are helping a developer start a new Laravel application. ## How to Proceed - First, check whether the current directory already contains a Laravel application. - If it does, skip installation and move straight to the user requested task.',
+    ].join('\n');
+    expect(needsBubbleExpand([page])).toBe(true);
   });
 });

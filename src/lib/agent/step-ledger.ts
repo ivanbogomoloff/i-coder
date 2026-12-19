@@ -32,6 +32,17 @@ export const LOOP_WARN_EN =
 
 export type RepetitionState = { fingerprint: string; streak: number };
 
+/** Seconds in a still-running poll change every turn and must not hide a repeated result. */
+function fingerprintBody(toolName: string, content: string): string {
+  let text = content;
+  if (toolName === 'poll_command' || toolName === 'run_command') {
+    text = text
+      .replace(/<elapsed_sec>\s*\d+\s*<\/elapsed_sec>/gi, '<elapsed_sec></elapsed_sec>')
+      .replace(/still running after \d+ seconds/gi, 'still running after seconds');
+  }
+  return text.replace(/\s+/g, ' ').trim().slice(0, 400);
+}
+
 /** Tool name, path, and a short normalized result. Empty when the step ran no tool. */
 export function toolStepFingerprint(
   results: { toolName: string; path?: string; content: string }[],
@@ -39,7 +50,7 @@ export function toolStepFingerprint(
   if (!results.length) return '';
   return results
     .map((result) => {
-      const body = result.content.replace(/\s+/g, ' ').trim().slice(0, 400);
+      const body = fingerprintBody(result.toolName, result.content);
       return `${result.toolName}|${result.path ?? ''}|${body}`;
     })
     .join('\n');
