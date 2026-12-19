@@ -233,7 +233,25 @@ describe('<run_command> execution gating', () => {
       signal,
     });
     expect(runMock).not.toHaveBeenCalled();
-    expect(results).toEqual([]);
+    expect(results).toHaveLength(1);
+    expect(results[0]?.toolName).toBe('run_command');
+    expect(results[0]?.content).toContain('<exit_code>130</exit_code>');
+    expect(results[0]?.content).toContain('Command cancelled by the user.');
+  });
+
+  it('keeps a cancelled command result when stop interrupts the run', async () => {
+    const controller = new AbortController();
+    runMock.mockImplementationOnce(async () => {
+      controller.abort();
+      throw new DOMException('Aborted', 'AbortError');
+    });
+    const results = await executeXmlActions([{ type: 'run_command', command: 'sleep 30' }], {
+      ...ctxFor('terminal'),
+      signal: controller.signal,
+    });
+    expect(results).toHaveLength(1);
+    expect(results[0]?.content).toContain('<exit_code>130</exit_code>');
+    expect(results[0]?.content).toContain('sleep 30');
   });
 
   it('passes the stop signal through to the terminal command', async () => {

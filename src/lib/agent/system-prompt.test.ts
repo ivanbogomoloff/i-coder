@@ -49,6 +49,7 @@ describe('web search tools', () => {
       expect(off).not.toContain(REFUSAL);
       expect(on).toContain('<web_search query="search terms"/>');
       expect(on).toContain('<fetch_page_text url="https://example.com/page"/>');
+      expect(on).toContain('check that the URL or host is reachable');
       expect(on).not.toContain('No shell/network access');
       expect(on).toMatch(/emit exactly one <web_search>/i);
       expect(on).not.toContain(REFUSAL);
@@ -320,6 +321,11 @@ describe('terminal mode prompt and snapshot', () => {
     expect(XML_TERMINAL_SYSTEM_PROMPT_EN).toContain('Never ignore a non-zero exit_code');
     expect(XML_TERMINAL_SYSTEM_PROMPT_EN).toContain('stdout and stderr merged');
     expect(XML_TERMINAL_SYSTEM_PROMPT_EN).toContain('do not run sudo');
+    expect(XML_TERMINAL_SYSTEM_PROMPT_EN).toContain('curl -I --max-time 5');
+    expect(XML_TERMINAL_SYSTEM_PROMPT_EN).toContain('do not repeat the same URL with the same command');
+    expect(
+      buildImmutableSystemPrompt({ provider: 'openai', mode: 'terminal', ru: true, webTools: true }),
+    ).toContain('check that the URL or host is reachable');
     expect(XML_TERMINAL_SYSTEM_PROMPT_EN).not.toContain('apt-get install -y');
     expect(XML_TERMINAL_SYSTEM_PROMPT_EN).toContain('Do not write a plain-text status');
     expect(buildImmutableSystemPrompt(terminalBase)).toContain('# TOOL RESPONSE');

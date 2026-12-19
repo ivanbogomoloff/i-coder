@@ -33,11 +33,26 @@ function turnHasActivity(turn: ChatMessage[]): boolean {
   return false;
 }
 
+/** Last user message whose turn has no final (`<done />`) assistant reply. */
+export function isRetryableUserTurn(messages: ChatMessage[], userMsgId: string): boolean {
+  const idx = messages.findIndex((message) => message.id === userMsgId && message.role === 'user');
+  if (idx < 0) return false;
+  for (let i = idx + 1; i < messages.length; i++) {
+    if (messages[i].role === 'user') return false;
+    if (isFinalAssistantMessage(messages[i])) return false;
+  }
+  const last = messages.at(-1);
+  // An error card already has its own retry. A finished turn is not retryable.
+  if (last?.role === 'error') return false;
+  return true;
+}
+
 /**
  * Group chat history for UI: when a user→assistant/tool turn contains a
  * final (<done />) assistant reply, collapse that turn into one answer card.
- * A following error keeps the unfinished turn as one activity card.
- * Internal tool feedback (nudges, plan corrections) stays as separate singles.
+ * A following error, or a stopped last turn, keeps the unfinished activity
+ * as one card. Internal tool feedback (nudges, plan corrections) stays as
+ * separate singles.
  *
  * @param streamIsFinal — when true and the last turn has no done yet, treat
  *   trailing assistant/tool steps as part of the streaming final answer card.
@@ -86,6 +101,7 @@ export function groupMessagesForDisplay(
     const isLastTurn = i >= messages.length;
     const attachStream = streamIsFinal && isLastTurn && !hasFinal;
 
+    const stoppedLastTurn = isLastTurn && !hasFinal && turnHasActivity(turn);
     if (!hasFinal && errorStop && turnHasActivity(turn)) {
       groups.push({ type: 'answer', messages: turn, unfinished: true });
     } else if (hasFinal || attachStream) {
@@ -94,6 +110,8 @@ export function groupMessagesForDisplay(
         messages: turn,
         ...(attachStream ? { streamAttached: true } : {}),
       });
+    } else if (stoppedLastTurn) {
+      groups.push({ type: 'answer', messages: turn, unfinished: true });
     } else {
       for (const msg of turn) {
         groups.push({ type: 'single', message: msg });

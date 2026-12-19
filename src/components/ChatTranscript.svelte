@@ -14,9 +14,7 @@
   import { extractPlanMarkdown, planChatPreview } from '../lib/agent/plan-checklist';
   import {
     parseDisplaySegments,
-    formatActionXml,
     dbQueryText,
-    searchQueryLabel,
     hasDoneTag,
     segmentsForFinalReply,
     type DisplaySegment,
@@ -25,6 +23,7 @@
     formatHistoryFromGroups,
     groupMessagesForDisplay,
     isFinalAssistantMessage,
+    isRetryableUserTurn,
     type DisplayGroup,
   } from '../lib/agent/chat-groups';
   import { buildAnswerDisplayItems, type AnswerDisplayItem } from '../lib/agent/answer-display';
@@ -51,7 +50,6 @@
     File,
     FileText,
     Folder,
-    GitCompare,
     Pencil,
     Plus,
     Repeat,
@@ -69,6 +67,15 @@
   import { reportToastError, type ToastHandler } from '../lib/toast';
   import ChatMessage from './ChatMessage.svelte';
   import ChatPaywallMessage from './ChatPaywallMessage.svelte';
+  import ChatActivityBubble from './ChatActivityBubble.svelte';
+  import {
+    actionLang,
+    commandOutput,
+    commandText,
+    editPreview,
+    needsBubbleExpand,
+    otherActionText,
+  } from '../lib/chat/activity-bubble';
 
   let {
     messages,
@@ -715,116 +722,63 @@
                     <span class="action-path plain">{switchModeStatus(seg.path)}</span>
                   </div>
                 {:else if group.kind === 'edit'}
-                  {@const Icon = actionIcon(seg.name)}
-                  <div class="file-action-row flat">
-                    <span class="action-icon" title={actionTip(seg.name, seg.incomplete)}>
-                      <Icon size={14} />
-                    </span>
-                    {#if seg.path}
-                      {#if filePath}
-                        <button
-                          class="action-path"
-                          type="button"
-                          title={seg.path}
-                          onclick={() => openPath(pathToOpen(filePath))}
-                        >
-                          {seg.path}
-                        </button>
-                      {:else}
-                        <span class="action-path plain" title={seg.path}>{seg.path}</span>
-                      {/if}
-                    {/if}
-                    {#if hasDiff}
-                      <button
-                        class="icon file-open-btn"
-                        type="button"
-                        title={$t('chat.activity.showDiff')}
-                        aria-label={$t('chat.activity.showDiff')}
-                        onclick={() => openReviewedFile(turnId, filePath)}
-                      >
-                        <GitCompare size={14} />
-                      </button>
-                    {/if}
-                  </div>
+                  {@const preview = editPreview(seg, turnId)}
+                  {@const created = seg.name === 'create_file' && !!preview.fallback}
+                  {@const editText = created || !preview.rows.length ? preview.fallback : ''}
+                  <ChatActivityBubble
+                    title={seg.path || actionTip(seg.name, seg.incomplete)}
+                    titleHint={seg.path}
+                    added={preview.added}
+                    deleted={preview.deleted}
+                    code={editText}
+                    language={actionLang(seg)}
+                    path={filePath}
+                    diffRows={created ? [] : preview.rows}
+                    canExpand={needsBubbleExpand([
+                      created || !preview.rows.length
+                        ? editText
+                        : preview.rows.map((row) => row.text).join('\n'),
+                    ])}
+                    onTitle={filePath ? () => openPath(pathToOpen(filePath)) : undefined}
+                    onDiff={hasDiff ? () => openReviewedFile(turnId, filePath) : undefined}
+                  />
+                {:else if seg.name === 'run_command'}
+                  {@const command = commandText(seg)}
+                  {@const output = commandOutput(block.result?.content)}
+                  <ChatActivityBubble
+                    title={$t('chat.tool.runCommand')}
+                    titleHint={command}
+                    code={command}
+                    language="bash"
+                    {output}
+                    canExpand={needsBubbleExpand([command, output])}
+                    headerActionLabel={$t('chat.activity.openInTerminal')}
+                    onHeaderAction={
+                      interactive && isDesktop()
+                        ? () => void openReviewedCommand(command)
+                        : undefined
+                    }
+                  />
                 {:else}
-                  {@const Icon = actionIcon(seg.name)}
-                  <div class="file-action-row">
-                    <details class="xml-block action">
-                      <summary aria-label={actionTip(seg.name, seg.incomplete)}>
-                        <span class="action-icon" title={actionTip(seg.name, seg.incomplete)}>
-                          <Icon size={14} />
-                        </span>
-                        {#if seg.path}
-                          {#if filePath}
-                            <button
-                              class="action-path"
-                              type="button"
-                              title={seg.path}
-                              onclick={(e) => {
-                                e.preventDefault();
-                                e.stopPropagation();
-                                openPath(pathToOpen(filePath));
-                              }}
-                            >
-                              {seg.path}
-                            </button>
-                          {:else if seg.name === 'search_code'}
-                            {@const search = searchQueryLabel(seg.attrs)}
-                            <span class="action-path plain" title={search.title || seg.path}>
-                              {search.query || seg.path}
-                            </span>
-                          {:else if seg.name === 'db' && dbClientSession}
-                            {@const sql = dbQueryText(seg.attrs, seg.body)}
-                            {#if sql}
-                              <button
-                                class="action-path"
-                                type="button"
-                                title={sql}
-                                onclick={(e) => {
-                                  e.preventDefault();
-                                  e.stopPropagation();
-                                  openReviewedSql(sql);
-                                }}
-                              >
-                                {seg.path}
-                              </button>
-                            {:else}
-                              <span class="action-path plain" title={seg.path}>{seg.path}</span>
-                            {/if}
-                          {:else if DIR_REVEAL_ACTIONS.has(seg.name) && seg.path !== './'}
-                            <button
-                              class="action-path"
-                              type="button"
-                              title={seg.path}
-                              onclick={(e) => {
-                                e.preventDefault();
-                                e.stopPropagation();
-                                void revealTreePath(seg.path ?? '');
-                              }}
-                            >
-                              {seg.path}
-                            </button>
-                          {:else if seg.name === 'run_command' && isDesktop()}
-                            <button
-                              class="action-path"
-                              type="button"
-                              title={seg.path}
-                              onclick={(e) => {
-                                e.preventDefault();
-                                e.stopPropagation();
-                                void openReviewedCommand(seg.path ?? '');
-                              }}
-                            >
-                              {seg.path}
-                            </button>
-                          {:else}
-                            <span class="action-path plain" title={seg.path}>{seg.path}</span>
-                          {/if}
-                        {/if}
-                      </summary>
-                      <pre class="xml-body">{formatActionXml(seg)}</pre>
-                    </details>
-                  </div>
+                  {@const sql = seg.name === 'db' ? dbQueryText(seg.attrs, seg.body) : ''}
+                  {@const payload = otherActionText(seg, block.result)}
+                  <ChatActivityBubble
+                    title={seg.path || actionTip(seg.name, seg.incomplete)}
+                    titleHint={payload}
+                    code={payload}
+                    language={actionLang(seg)}
+                    path={filePath}
+                    canExpand={needsBubbleExpand([payload])}
+                    onTitle={
+                      filePath
+                        ? () => openPath(pathToOpen(filePath))
+                        : DIR_REVEAL_ACTIONS.has(seg.name) && seg.path && seg.path !== './'
+                          ? () => void revealTreePath(seg.path ?? '')
+                          : sql && dbClientSession
+                            ? () => openReviewedSql(sql)
+                            : undefined
+                    }
+                  />
                 {/if}
               {/if}
             {/each}
@@ -1106,7 +1060,7 @@
           {/if}
         {:else if m.role === 'user'}
           {@const timeLabel = formatMsgTime(m.createdAt)}
-          {@const canResend = interactive && !!onRetryUser && messages.at(-1)?.id === m.id}
+          {@const canResend = interactive && !!onRetryUser && isRetryableUserTurn(messages, m.id)}
           <div class="msg user">
             {#if m.contextItems?.length || m.indexPaths?.length}
               <button
@@ -1552,58 +1506,6 @@
     background: color-mix(in srgb, var(--fg) 8%, transparent);
   }
 
-  .file-action-row > .xml-block {
-    flex: 1;
-    min-width: 0;
-  }
-
-  .file-open-btn {
-    flex-shrink: 0;
-  }
-
-  .xml-block {
-    margin: 0.25rem 0 0.5rem;
-    font-size: 0.82rem;
-    color: var(--fg-muted);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 0.35rem 0.5rem;
-    background: color-mix(in srgb, var(--bg) 80%, var(--accent-muted));
-  }
-
-  .xml-block.action {
-    margin: 0.15rem 0 0;
-    padding: 0;
-    border: 0;
-    border-radius: 0;
-    background: none;
-  }
-
-  .xml-block summary {
-    cursor: pointer;
-    font-weight: 500;
-    color: var(--fg-muted);
-  }
-
-  .xml-block.action > summary {
-    display: flex;
-    align-items: center;
-    gap: 0.4rem;
-    min-width: 0;
-    margin: 0 -0.25rem;
-    padding: 0.12rem 0.25rem;
-    border-radius: 4px;
-    list-style: none;
-  }
-
-  .xml-block.action > summary:hover {
-    background: color-mix(in srgb, var(--fg) 8%, transparent);
-  }
-
-  .xml-block.action > summary::-webkit-details-marker {
-    display: none;
-  }
-
   .action-icon {
     flex-shrink: 0;
     display: inline-flex;
@@ -1621,35 +1523,9 @@
     unicode-bidi: plaintext;
   }
 
-  button.action-path {
-    padding: 0;
-    border: 0;
-    background: none;
-    font: inherit;
-    font-weight: 500;
-    color: var(--accent);
-    text-decoration: underline;
-    text-underline-offset: 2px;
-    cursor: pointer;
-  }
-
   .action-path.plain {
     color: var(--fg-muted);
     text-decoration: none;
     cursor: default;
-  }
-
-  .xml-body {
-    white-space: pre-wrap;
-    margin-top: 0.35rem;
-    line-height: 1.4;
-    color: var(--fg-muted);
-    font-family: var(--font-mono);
-    font-size: 0.75rem;
-    max-height: 200px;
-    max-width: 100%;
-    overflow-x: hidden;
-    overflow-y: auto;
-    overflow-wrap: anywhere;
   }
 </style>

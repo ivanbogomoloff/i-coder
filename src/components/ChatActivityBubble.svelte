@@ -1,0 +1,267 @@
+<script lang="ts">
+  import { ChevronDown, ChevronUp } from 'lucide-svelte';
+  import { t } from '../lib/i18n';
+  import {
+    ACTIVITY_PREVIEW_LINES,
+    type DiffPreviewRow,
+  } from '../lib/chat/activity-bubble';
+  import ChatHighlightedCode from './ChatHighlightedCode.svelte';
+
+  let {
+    title,
+    titleHint = '',
+    added = 0,
+    deleted = 0,
+    code = '',
+    language = 'txt',
+    path = '',
+    diffRows = [],
+    output = '',
+    canExpand = false,
+    headerActionLabel = '',
+    onTitle,
+    onHeaderAction,
+    onDiff,
+  }: {
+    title: string;
+    titleHint?: string;
+    added?: number;
+    deleted?: number;
+    code?: string;
+    language?: string;
+    path?: string;
+    diffRows?: DiffPreviewRow[];
+    output?: string;
+    canExpand?: boolean;
+    headerActionLabel?: string;
+    onTitle?: () => void;
+    onHeaderAction?: () => void;
+    onDiff?: () => void;
+  } = $props();
+
+  let expanded = $state(false);
+  const shownRows = $derived(
+    expanded ? diffRows : diffRows.filter((row) => row.kind !== 'meta').slice(0, ACTIVITY_PREVIEW_LINES),
+  );
+  const shownOutput = $derived.by(() => {
+    if (!output) return '';
+    if (expanded) return output;
+    return output.split('\n').slice(0, Math.max(2, ACTIVITY_PREVIEW_LINES - 2)).join('\n');
+  });
+</script>
+
+<article class="activity-bubble" class:expanded>
+  <header class="bubble-head">
+    {#if onTitle}
+      <button class="bubble-title" type="button" title={titleHint || title} onclick={onTitle}>
+        {title}
+      </button>
+    {:else}
+      <span class="bubble-title plain" title={titleHint || title}>{title}</span>
+    {/if}
+    {#if added || deleted}
+      <span class="bubble-stats">
+        {#if added}<span class="added">+{added}</span>{/if}
+        {#if deleted}<span class="deleted">−{deleted}</span>{/if}
+      </span>
+    {/if}
+    <span class="bubble-actions">
+      {#if onDiff}
+        <button class="bubble-btn" type="button" onclick={onDiff}>
+          {$t('chat.activity.showDiff')}
+        </button>
+      {/if}
+      {#if onHeaderAction && headerActionLabel}
+        <button class="bubble-btn" type="button" onclick={onHeaderAction}>
+          {headerActionLabel}
+        </button>
+      {/if}
+    </span>
+  </header>
+  <div class="bubble-body" class:clipped={canExpand && !expanded}>
+    {#if diffRows.length}
+      <div class="bubble-diff" aria-label={title}>
+        {#each shownRows as row, i (`${row.kind}:${row.line ?? i}:${row.text}`)}
+          <div class="diff-row" data-kind={row.kind}>
+            <span class="diff-no">{row.kind === 'meta' ? '' : (row.line ?? '')}</span>
+            <span class="diff-mark">{row.kind === 'add' ? '+' : row.kind === 'del' ? '−' : row.kind === 'meta' ? '' : ' '}</span>
+            <span class="diff-text">{row.kind === 'meta' ? row.text : row.text}</span>
+          </div>
+        {/each}
+      </div>
+    {:else if code}
+      <ChatHighlightedCode {code} {language} {path} {expanded} />
+    {/if}
+    {#if shownOutput}
+      <pre class="bubble-output">{shownOutput}</pre>
+    {/if}
+  </div>
+  {#if canExpand}
+    <button
+      class="bubble-expand"
+      type="button"
+      aria-expanded={expanded}
+      aria-label={expanded ? $t('chat.activity.collapseBubble') : $t('chat.activity.expandBubble')}
+      onclick={() => (expanded = !expanded)}
+    >
+      {#if expanded}
+        <ChevronUp size={14} />
+      {:else}
+        <ChevronDown size={14} />
+      {/if}
+    </button>
+  {/if}
+</article>
+
+<style>
+  .activity-bubble {
+    margin: 0.3rem 0 0;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--bg) 78%, #000 8%);
+    overflow: hidden;
+    color: var(--fg);
+  }
+
+  .bubble-head {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    min-width: 0;
+    padding: 0.35rem 0.55rem;
+    border-bottom: 1px solid var(--border);
+    font-size: 0.75rem;
+  }
+
+  .bubble-title {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--fg);
+    font: inherit;
+    font-weight: 600;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .bubble-title.plain {
+    cursor: default;
+  }
+
+  .bubble-stats {
+    display: inline-flex;
+    gap: 0.3rem;
+    flex-shrink: 0;
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+  }
+
+  .added {
+    color: #3fb950;
+  }
+
+  .deleted {
+    color: #f85149;
+  }
+
+  .bubble-actions {
+    margin-left: auto;
+    display: inline-flex;
+    gap: 0.3rem;
+    flex-shrink: 0;
+  }
+
+  .bubble-btn {
+    appearance: none;
+    border: 1px solid var(--border);
+    background: var(--bg-elevated, var(--bg));
+    color: var(--fg);
+    border-radius: 6px;
+    padding: 0.12rem 0.45rem;
+    font-size: 0.7rem;
+    line-height: 1.3;
+    cursor: pointer;
+  }
+
+  .bubble-btn:hover {
+    border-color: var(--accent);
+  }
+
+  .bubble-body {
+    min-width: 0;
+  }
+
+  .bubble-body.clipped {
+    max-height: 132px;
+    overflow: hidden;
+  }
+
+  .bubble-diff {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    line-height: 19px;
+  }
+
+  .diff-row {
+    display: grid;
+    grid-template-columns: 2.2rem 1rem minmax(0, 1fr);
+    gap: 0.15rem;
+    padding: 0 0.4rem;
+  }
+
+  .diff-row[data-kind='add'] {
+    background: color-mix(in srgb, #3fb950 18%, transparent);
+  }
+
+  .diff-row[data-kind='del'] {
+    background: color-mix(in srgb, #f85149 18%, transparent);
+  }
+
+  .diff-row[data-kind='meta'] {
+    color: var(--fg-muted);
+  }
+
+  .diff-no,
+  .diff-mark {
+    color: var(--fg-muted);
+    text-align: right;
+  }
+
+  .diff-text {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  .bubble-output {
+    margin: 0;
+    padding: 0.35rem 0.55rem 0.45rem;
+    border-top: 1px solid var(--border);
+    color: var(--fg-muted);
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    line-height: 1.4;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  .bubble-expand {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    justify-content: center;
+    padding: 0.15rem 0;
+    border: 0;
+    border-top: 1px solid var(--border);
+    background: color-mix(in srgb, var(--bg) 88%, var(--accent-muted));
+    color: var(--fg-muted);
+    cursor: pointer;
+  }
+
+  .bubble-expand:hover {
+    color: var(--fg);
+  }
+</style>

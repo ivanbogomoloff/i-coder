@@ -1,0 +1,141 @@
+import { describe, expect, it, vi } from 'vitest';
+
+vi.mock('../fs/store', () => ({
+  fsStore: {
+    subscribe: (fn: (value: null) => void) => {
+      fn(null);
+      return () => {};
+    },
+  },
+}));
+
+import { recordAgentCreate, recordAgentEdit, resetAgentReview } from '../agent/agent-review';
+import type { DisplaySegment } from '../agent/display-segments';
+import {
+  commandOutput,
+  commandText,
+  editPreview,
+  needsBubbleExpand,
+  otherActionText,
+} from './activity-bubble';
+
+function action(
+  partial: Partial<Extract<DisplaySegment, { kind: 'action' }>> & { name: string },
+): Extract<DisplaySegment, { kind: 'action' }> {
+  return {
+    kind: 'action',
+    attrs: '',
+    body: '',
+    selfClosing: true,
+    ...partial,
+  };
+}
+
+describe('commandText', () => {
+  it('returns the decoded one-line command from the path', () => {
+    expect(
+      commandText(
+        action({
+          name: 'run_command',
+          path: 'php -v 2>&1; echo done',
+          attrs: 'command="php -v 2&gt;&amp;1; echo done"',
+        }),
+      ),
+    ).toBe('php -v 2>&1; echo done');
+  });
+
+  it('returns the full body of a multiline command', () => {
+    expect(
+      commandText(
+        action({
+          name: 'run_command',
+          path: 'python3 - << EOF…',
+          body: 'python3 - << EOF\nprint(1)\nEOF',
+          selfClosing: false,
+        }),
+      ),
+    ).toBe('python3 - << EOF\nprint(1)\nEOF');
+  });
+});
+
+describe('commandOutput', () => {
+  it('reads stdout and stderr from a tool_response', () => {
+    const xml = [
+      '<tool_response>',
+      '  <command>composer -V</command>',
+      '  <cwd>/proj</cwd>',
+      '  <exit_code>127</exit_code>',
+      '  <stdout><![CDATA[zsh: command not found: composer]]></stdout>',
+      '</tool_response>',
+    ].join('\n');
+    expect(commandOutput(xml)).toBe('zsh: command not found: composer\nexit 127');
+  });
+
+  it('keeps a plain error result', () => {
+    expect(commandOutput('Error (run_command): refused')).toBe('Error (run_command): refused');
+  });
+});
+
+describe('editPreview', () => {
+  it('uses the in-memory turn snapshot for counts and rows', () => {
+    resetAgentReview();
+    recordAgentEdit('turn-1', 'src/a.ts', 'const a = 1;\n', 'const a = 2;\n');
+    const preview = editPreview(action({ name: 'edit_file', path: 'src/a.ts' }), 'turn-1');
+    expect(preview.added).toBe(1);
+    expect(preview.deleted).toBe(1);
+    expect(preview.rows.some((row) => row.kind === 'add' && row.text.includes('const a = 2'))).toBe(
+      true,
+    );
+  });
+
+  it('falls back to create_file body after the snapshot is gone', () => {
+    resetAgentReview();
+    const preview = editPreview(
+      action({
+        name: 'create_file',
+        path: 'hello.ts',
+        body: 'export const n = 1;\n',
+        selfClosing: false,
+      }),
+      'missing',
+    );
+    expect(preview.added).toBe(1);
+    expect(preview.rows[0]?.text).toBe('export const n = 1;');
+  });
+
+  it('counts a created file from the turn snapshot', () => {
+    resetAgentReview();
+    recordAgentCreate('turn-2', 'new.ts', 'hi\n');
+    const preview = editPreview(action({ name: 'create_file', path: 'new.ts' }), 'turn-2');
+    expect(preview.added).toBe(1);
+    expect(preview.deleted).toBe(0);
+  });
+});
+
+describe('otherActionText', () => {
+  it('joins a search query with the tool result and skips XML tags', () => {
+    const text = otherActionText(
+      action({
+        name: 'search_code',
+        path: 'agent',
+        attrs: 'query="agent" path_filter="src"',
+      }),
+      {
+        id: 't1',
+        role: 'tool',
+        content: 'src/a.ts:1: agent',
+        createdAt: 1,
+      },
+    );
+    expect(text).toContain('agent');
+    expect(text).toContain('src/a.ts:1: agent');
+    expect(text).not.toContain('<search_code');
+  });
+});
+
+describe('needsBubbleExpand', () => {
+  it('asks for the bottom chevron only when the preview overflows', () => {
+    expect(needsBubbleExpand(['one line'])).toBe(false);
+    expect(needsBubbleExpand(['a\nb\nc\nd\ne\nf\ng'])).toBe(true);
+  });
+});

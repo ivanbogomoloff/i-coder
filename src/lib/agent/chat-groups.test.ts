@@ -4,6 +4,7 @@ import {
   formatHistoryFromGroups,
   groupMessagesForDisplay,
   isFinalAssistantMessage,
+  isRetryableUserTurn,
 } from './chat-groups';
 
 function msg(
@@ -32,7 +33,7 @@ describe('isFinalAssistantMessage', () => {
 });
 
 describe('groupMessagesForDisplay', () => {
-  it('keeps incomplete agent turn as separate cards', () => {
+  it('keeps a stopped incomplete last turn as one activity card', () => {
     const messages = [
       msg({ role: 'user', content: 'Add about page' }),
       msg({
@@ -47,13 +48,53 @@ describe('groupMessagesForDisplay', () => {
     ];
 
     const groups = groupMessagesForDisplay(messages);
-    expect(groups.map((g) => g.type)).toEqual([
-      'single',
-      'single',
-      'single',
-      'single',
-    ]);
-    expect(groups.every((g) => g.type === 'single')).toBe(true);
+    expect(groups.map((g) => g.type)).toEqual(['single', 'answer']);
+    if (groups[1].type === 'answer') {
+      expect(groups[1].unfinished).toBe(true);
+      expect(groups[1].messages.map((m) => m.role)).toEqual(['assistant', 'tool', 'assistant']);
+    }
+  });
+
+  it('keeps a stopped turn with tools visible after the user prompt', () => {
+    const messages = [
+      msg({
+        role: 'user',
+        content: 'Fetch Laravel agent instructions and install.',
+      }),
+      msg({
+        role: 'assistant',
+        content: '<thought>Need the docs.</thought>\n<switch_mode mode="code"/>',
+      }),
+      msg({
+        role: 'assistant',
+        content: '<thought>Fetch the page.</thought>\n<fetch_page_text url="https://laravel.com/for/agents"/>',
+      }),
+      msg({
+        role: 'tool',
+        toolName: 'fetch_page_text',
+        content: 'RESULT fetch_page_text',
+      }),
+      msg({
+        role: 'assistant',
+        content: '<thought>Need a shell.</thought>\n<switch_mode mode="terminal"/>',
+      }),
+      msg({
+        role: 'assistant',
+        content: '<thought>Install tools.</thought>\n<run_command command="curl -fsSL https://php.new/install/mac/8.5"/>',
+      }),
+      msg({
+        role: 'tool',
+        toolName: 'run_command',
+        content: '<exit_code>124</exit_code>',
+      }),
+    ];
+
+    const groups = groupMessagesForDisplay(messages);
+    expect(groups.map((g) => g.type)).toEqual(['single', 'answer']);
+    if (groups[1].type === 'answer') {
+      expect(groups[1].unfinished).toBe(true);
+      expect(groups[1].messages).toHaveLength(6);
+    }
   });
 
   it('collapses a finished turn into one answer group including prior tools', () => {
@@ -128,7 +169,11 @@ describe('groupMessagesForDisplay', () => {
     ];
 
     const without = groupMessagesForDisplay(messages, false);
-    expect(without.filter((g) => g.type === 'answer')).toHaveLength(0);
+    expect(without.map((g) => g.type)).toEqual(['single', 'answer']);
+    if (without[1].type === 'answer') {
+      expect(without[1].unfinished).toBe(true);
+      expect(without[1].streamAttached).toBeUndefined();
+    }
 
     const withStream = groupMessagesForDisplay(messages, true);
     expect(withStream).toHaveLength(2);
@@ -225,6 +270,45 @@ describe('groupMessagesForDisplay', () => {
     if (groups[2].type === 'single') {
       expect(groups[2].message.errorRetryable).toBe(true);
     }
+  });
+});
+
+describe('isRetryableUserTurn', () => {
+  it('allows retry when stop left the user message last', () => {
+    const user = msg({ id: 'u1', role: 'user', content: 'task' });
+    expect(isRetryableUserTurn([user], 'u1')).toBe(true);
+  });
+
+  it('allows retry when stop left unfinished assistant and tool steps', () => {
+    const messages = [
+      msg({ id: 'u1', role: 'user', content: 'task' }),
+      msg({
+        id: 'a1',
+        role: 'assistant',
+        content: '<thought>Run.</thought>\n<run_command command="ls"/>',
+      }),
+      msg({ id: 't1', role: 'tool', toolName: 'run_command', content: 'RESULT' }),
+    ];
+    expect(isRetryableUserTurn(messages, 'u1')).toBe(true);
+  });
+
+  it('does not retry a finished turn or an earlier user message', () => {
+    const messages = [
+      msg({ id: 'u1', role: 'user', content: 'first' }),
+      msg({ id: 'a1', role: 'assistant', content: 'ok\n<done />', final: true }),
+      msg({ id: 'u2', role: 'user', content: 'second' }),
+    ];
+    expect(isRetryableUserTurn(messages, 'u1')).toBe(false);
+    expect(isRetryableUserTurn(messages, 'u2')).toBe(true);
+  });
+
+  it('leaves retry to the error card when the turn ended with an error', () => {
+    const messages = [
+      msg({ id: 'u1', role: 'user', content: 'task' }),
+      msg({ id: 'a1', role: 'assistant', content: '<read_file path="a.ts"/>' }),
+      msg({ id: 'e1', role: 'error', content: 'fail', errorRetryable: true }),
+    ];
+    expect(isRetryableUserTurn(messages, 'u1')).toBe(false);
   });
 });
 

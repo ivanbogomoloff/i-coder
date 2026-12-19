@@ -2567,7 +2567,10 @@ describe('run interruptions stay in the chat', () => {
 
     const before = get(messages);
     expect(before.filter((m) => m.role === 'user')).toHaveLength(1);
-    expect(before.some((m) => m.role === 'assistant' || m.role === 'error')).toBe(false);
+    expect(before.some((m) => m.role === 'assistant' && m.content.includes('<thought>x</thought>'))).toBe(
+      true,
+    );
+    expect(before.some((m) => m.role === 'error')).toBe(false);
     const userId = before.find((m) => m.role === 'user')?.id;
     expect(userId).toBeTruthy();
 
@@ -2586,6 +2589,37 @@ describe('run interruptions stay in the chat', () => {
     expect(msgs.some((m) => m.role === 'assistant' && m.content.includes('Сборка в порядке.'))).toBe(
       true,
     );
+  });
+
+  it('keeps completed agent steps after stop', async () => {
+    disk.files.set('a.js', 'const a = 1;\n');
+    mockStreamText.mockReturnValueOnce({
+      textStream: asyncChunks(['<thought>Читаю файл.</thought>\n<read_file path="a.js"/>']),
+      response: Promise.resolve(null),
+      finishReason: Promise.resolve('stop'),
+    });
+    mockStreamText.mockReturnValueOnce({
+      textStream: (async function* () {
+        yield '<thought>Ещё думаю.</thought>\n';
+        await new Promise(() => {});
+      })(),
+      response: Promise.resolve(null),
+      finishReason: Promise.resolve('stop'),
+    });
+
+    const runPromise = runAgent('что в a.js', hooks);
+    await vi.waitFor(() => expect(mockStreamText).toHaveBeenCalledTimes(2));
+    await Promise.resolve();
+    await Promise.resolve();
+
+    stopSession(activeSessionId());
+    await runPromise;
+
+    const kept = get(messages);
+    expect(kept.some((m) => m.role === 'user')).toBe(true);
+    expect(kept.some((m) => m.role === 'assistant' && m.content.includes('read_file'))).toBe(true);
+    expect(kept.some((m) => m.role === 'tool' && m.toolName === 'read_file')).toBe(true);
+    expect(kept.some((m) => m.role === 'assistant' && m.content.includes('Ещё думаю'))).toBe(true);
   });
 
   it('does not retry a user turn that already has a reply', async () => {

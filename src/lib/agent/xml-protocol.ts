@@ -1112,6 +1112,29 @@ function isAbortError(e: unknown): boolean {
   );
 }
 
+async function cancelledRunCommandResult(
+  action: Extract<XmlAction, { type: 'run_command' }>,
+  ctx: XmlExecContext,
+): Promise<XmlExecResult> {
+  let cwd = ctx.fs.rootPath ?? '';
+  try {
+    if (ctx.fs.rootPath) cwd = await agentTerminalCwd(ctx.fs.rootPath);
+  } catch {
+    /* Keep the project root when the terminal cwd is unavailable after stop. */
+  }
+  return {
+    toolName: 'run_command',
+    path: actionPathLabel(action),
+    content: formatToolResponse({
+      command: action.command,
+      cwd,
+      exitCode: 130,
+      stdout: '',
+      stderr: 'Command cancelled by the user.',
+    }),
+  };
+}
+
 export async function executeXmlActions(
   actions: XmlAction[],
   ctx: XmlExecContext,
@@ -1122,7 +1145,12 @@ export async function executeXmlActions(
   const fileProtocol = resolveFileProtocol(ctx);
 
   for (const action of actions) {
-    if (ctx.signal?.aborted) break;
+    if (ctx.signal?.aborted) {
+      if (action.type === 'run_command') {
+        results.push(await cancelledRunCommandResult(action, ctx));
+      }
+      break;
+    }
     if (ctx.httpClient) {
       const label = actionPathLabel(action);
       const allowed = action.type === 'read_file' || action.type === 'edit_file' || action.type === 'http_request';
@@ -1736,7 +1764,17 @@ export async function executeXmlActions(
       }
     } catch (e) {
       if (isAbortError(e) || ctx.signal?.aborted) {
-        throw isAbortError(e) ? e : new DOMException('Aborted', 'AbortError');
+        if (action.type === 'run_command') {
+          results.push(await cancelledRunCommandResult(action, ctx));
+        } else {
+          const label = actionPathLabel(action);
+          results.push({
+            toolName: action.type,
+            path: label || undefined,
+            content: `Error (${action.type}): cancelled`,
+          });
+        }
+        return results;
       }
       const detail = e instanceof Error ? e.message : String(e);
       const label = actionPathLabel(action);

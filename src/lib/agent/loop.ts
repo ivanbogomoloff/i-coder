@@ -144,6 +144,7 @@ import {
   type StepStopReason,
 } from './step-ledger';
 import { hasPlainTextReport } from './display-segments';
+import { isRetryableUserTurn } from './chat-groups';
 import { stripCodeIndexBlocks } from './code-index-block';
 import {
   extractPlanMarkdown,
@@ -1465,7 +1466,7 @@ export async function retryAfterError(errorId: string, hooks: AgentHooks, sessio
   await retryFromUserMessage(userMsg, hooks, sessionId, () => removeSessionMessage(sessionId, errorId));
 }
 
-/** Re-send the latest user message when the run stopped before any reply. */
+/** Re-send or continue the latest user turn after stop, without duplicating the user bubble. */
 export async function retryUserMessage(userMsgId: string, hooks: AgentHooks, sessionId = activeSessionId()) {
   if (controllers.has(sessionId)) {
     hooks.onError(tr('lib.agent.alreadyRunning'));
@@ -1473,13 +1474,13 @@ export async function retryUserMessage(userMsgId: string, hooks: AgentHooks, ses
   }
 
   const list = readSessionMessages(sessionId);
-  const last = list.at(-1);
-  if (!last || last.id !== userMsgId || last.role !== 'user') {
+  const userMsg = list.find((message) => message.id === userMsgId && message.role === 'user');
+  if (!userMsg || !isRetryableUserTurn(list, userMsgId)) {
     hooks.onError(tr('lib.agent.nothingToRetry'));
     return;
   }
 
-  await retryFromUserMessage(last, hooks, sessionId);
+  await retryFromUserMessage(userMsg, hooks, sessionId);
 }
 
 export async function runAgent(
@@ -2211,6 +2212,17 @@ async function runAgentLoop(opts: {
       }
 
       if (userAbortedStream || signal.aborted) {
+        if (fullResponse.trim()) {
+          appendMessage({
+            id: createId(),
+            role: 'assistant',
+            content: fullResponse,
+            ...(mode === 'plan' ? { planReply: true } : {}),
+            durationMs: Math.max(0, Date.now() - stepStartedAt),
+            ...(stepCompletion > 0 ? { completionTokens: stepCompletion } : {}),
+            createdAt: Date.now(),
+          });
+        }
         hooks.onStreaming?.('');
         break;
       }

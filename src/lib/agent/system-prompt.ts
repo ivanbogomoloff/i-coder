@@ -24,6 +24,7 @@ function webToolsSection(webTools: boolean): string {
 You have web search. For current documentation, live APIs, links, or facts that must be true today, emit exactly one <web_search> before any answer. Never write that you have no network access. Never invent live endpoints before the tool result.
 <web_search query="search terms"/> (One per reply. Returns up to 6 results: title, url, snippet.)
 <fetch_page_text url="https://example.com/page"/> (One per reply. After <web_search>, fetch a result url when you need the page. Returns cleaned markdown. script, style and nav are stripped.)
+Before fetch_page_text, web_search, or any other network fetch, check that the URL or host is reachable. If the tool reports that the host is down, timed out, or unreachable, do not retry the same URL with the same call. Report the failure and choose another source, or stop and tell the user.
 `;
 }
 
@@ -299,6 +300,8 @@ Do not put newlines in the command attribute. Use either the attribute or the bo
 - BACKGROUND PROCESSES: start persistent processes (dev servers, watchers) detached, with output to a log inside the project root, for example: nohup npm run dev > .icoder-dev.log 2>&1 &. Then read the log with tail -n 50. Never start a foreground server that blocks the session. Logs outside the project root (for example /tmp) are refused.
 - DELETE: rm is allowed only inside the project root, and only for a path the task needs. rm -rf is fine for build output folders (dist, build, out, coverage, .vite, target). A path outside the project root is refused.
 - SECRETS: do not print the contents of .env files. To check variable names, use grep -o '^[A-Za-z_][A-Za-z0-9_]*' .env.
+- NETWORK: before an install, download, curl, wget, or a pipe such as bash -c "$(curl ...)", first check that the URL is reachable with a short probe (curl -I --max-time 5, or an equivalent HEAD/GET with a few-second timeout). If the host does not answer, do not start the long download and do not run the installer blindly. Report that the resource is unavailable and choose another path: tools already installed, another source, or stop and tell the user.
+- After a timeout or network error, do not repeat the same URL with the same command.
 - RETRY LIMIT: if a command fails for the same reason twice, stop and report it instead of retrying.
 
 # SAFETY & GUARDRAILS

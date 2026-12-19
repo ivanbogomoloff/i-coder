@@ -1,0 +1,166 @@
+import type { ChatMessage } from '../types';
+import type { DisplaySegment } from '../agent/display-segments';
+import { dbQueryText, searchQueryLabel } from '../agent/display-segments';
+import { agentTurnDiff } from '../agent/agent-review';
+import { lineChangeCounts } from '../git/line-diff';
+import { unifiedDiff } from '../git/unified-diff';
+
+export const ACTIVITY_PREVIEW_LINES = 6;
+
+export type ActivityAction = Extract<DisplaySegment, { kind: 'action' }>;
+
+export type DiffPreviewRow = {
+  kind: 'add' | 'del' | 'ctx' | 'meta';
+  text: string;
+  line?: number;
+};
+
+export type EditPreview = {
+  added: number;
+  deleted: number;
+  rows: DiffPreviewRow[];
+  fallback: string;
+};
+
+/** Full shell text of a run_command, without XML wrapping or a truncated first line. */
+export function commandText(seg: ActivityAction): string {
+  const body = seg.body.replace(/^\r?\n/, '').replace(/\r?\n$/, '');
+  if (body.trim()) return body;
+  return (seg.path ?? '').trim();
+}
+
+function decodeCdata(value: string): string {
+  return value.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').replace(/\]\]>/g, '');
+}
+
+function tagText(source: string, tag: string): string {
+  const match = new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</${tag}>`, 'i').exec(source);
+  return match ? decodeCdata(match[1]).replace(/^\n/, '').replace(/\n$/, '') : '';
+}
+
+/** Visible stdout/stderr of a command result, without the tool_response wrapper. */
+export function commandOutput(content: string | undefined): string {
+  const raw = content?.trim() ?? '';
+  if (!raw) return '';
+  if (!/<tool_response[\s>]/i.test(raw)) return raw;
+  const stdout = tagText(raw, 'stdout');
+  const stderr = tagText(raw, 'stderr');
+  const exit = tagText(raw, 'exit_code');
+  const parts = [stdout, stderr].filter((part) => part.trim());
+  if (exit && exit !== '0') parts.push(`exit ${exit}`);
+  return parts.join('\n').trim();
+}
+
+export function lineCount(text: string): number {
+  if (!text) return 0;
+  return text.split('\n').length;
+}
+
+export function needsBubbleExpand(parts: string[], limit = ACTIVITY_PREVIEW_LINES): boolean {
+  return parts.reduce((sum, part) => sum + lineCount(part), 0) > limit;
+}
+
+function parseUnifiedRows(diff: string): DiffPreviewRow[] {
+  const rows: DiffPreviewRow[] = [];
+  let oldLine = 0;
+  let newLine = 0;
+  for (const line of diff.split('\n')) {
+    if (
+      line.startsWith('diff --git') ||
+      line.startsWith('--- ') ||
+      line.startsWith('+++ ') ||
+      line === '(без изменений)'
+    ) {
+      continue;
+    }
+    const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
+    if (hunk) {
+      oldLine = Number(hunk[1]);
+      newLine = Number(hunk[2]);
+      rows.push({ kind: 'meta', text: line });
+      continue;
+    }
+    if (line.startsWith('+')) {
+      rows.push({ kind: 'add', text: line.slice(1), line: newLine });
+      newLine += 1;
+      continue;
+    }
+    if (line.startsWith('-')) {
+      rows.push({ kind: 'del', text: line.slice(1), line: oldLine });
+      oldLine += 1;
+      continue;
+    }
+    const text = line.startsWith(' ') ? line.slice(1) : line;
+    rows.push({ kind: 'ctx', text, line: newLine || oldLine });
+    if (oldLine) oldLine += 1;
+    if (newLine) newLine += 1;
+  }
+  return rows;
+}
+
+function createdRows(text: string): DiffPreviewRow[] {
+  return text.split('\n').map((line, index) => ({
+    kind: 'add' as const,
+    text: line,
+    line: index + 1,
+  }));
+}
+
+/** Diff or file body for an edit bubble. Turn snapshot wins when it is still in memory. */
+export function editPreview(
+  seg: ActivityAction,
+  turnId: string,
+): EditPreview {
+  const path = seg.path ?? '';
+  const snapshot = path && turnId ? agentTurnDiff(turnId, path) : null;
+  if (snapshot) {
+    const counts = lineChangeCounts(snapshot.before, snapshot.after);
+    if (!snapshot.before && snapshot.after) {
+      return {
+        added: counts.added,
+        deleted: counts.deleted,
+        rows: createdRows(snapshot.after),
+        fallback: snapshot.after,
+      };
+    }
+    return {
+      added: counts.added,
+      deleted: counts.deleted,
+      rows: parseUnifiedRows(unifiedDiff(path, snapshot.before, snapshot.after)),
+      fallback: snapshot.after,
+    };
+  }
+  const body = seg.body.replace(/^\r?\n/, '').replace(/\r?\n$/, '');
+  if (seg.name === 'create_file' && body) {
+    const counts = lineChangeCounts('', body);
+    return { added: counts.added, deleted: 0, rows: createdRows(body.replace(/\n$/, '')), fallback: body };
+  }
+  return { added: 0, deleted: 0, rows: [], fallback: body };
+}
+
+function withResult(payload: string, result?: ChatMessage): string {
+  const outcome = result?.content?.trim() ?? '';
+  if (payload && outcome) return `${payload}\n\n${outcome}`;
+  return payload || outcome;
+}
+
+/** Clean payload for research, browser, SQL and MCP bubbles. */
+export function otherActionText(seg: ActivityAction, result?: ChatMessage): string {
+  if (seg.name === 'run_command') return commandText(seg);
+  if (seg.name === 'db') return withResult(dbQueryText(seg.attrs, seg.body), result);
+  if (seg.name === 'search_code') {
+    const search = searchQueryLabel(seg.attrs);
+    return withResult(search.title || search.query || seg.path || '', result);
+  }
+  const body = seg.body.replace(/^\r?\n/, '').replace(/\r?\n$/, '').trim();
+  const head = (seg.path ?? '').trim();
+  return withResult([head, body].filter(Boolean).join('\n'), result);
+}
+
+export function actionLang(seg: ActivityAction): string {
+  if (seg.name === 'run_command') return 'bash';
+  if (seg.name === 'db') return 'sql';
+  const path = seg.path ?? '';
+  const ext = path.includes('.') ? path.split('.').pop() ?? '' : '';
+  return ext || 'txt';
+}
