@@ -140,10 +140,13 @@
 
   let highlighted = $state<string | null>(null);
   const activePath = $derived(getActiveFilePath($ui));
+  let selectedPath = $state<string | null>(null);
+  let wrapEl = $state<HTMLDivElement | null>(null);
   let menuTarget = $state<FsNode | null>(null);
   let menuOpen = $state(false);
   let menuX = $state(0);
   let menuY = $state(0);
+  let deleting = $state(false);
 
   type PromptKind = 'new-file' | 'new-folder' | 'rename' | 'save-as';
   let promptOpen = $state(false);
@@ -171,17 +174,74 @@
     if (willExpand) void ensureTreeBranch(node.path);
   }
 
+  function selectNode(node: FsNode) {
+    selectedPath = node.path;
+  }
+
+  function selectedNode(): FsNode | null {
+    if (!selectedPath) return null;
+    return findListedNode(visibleNodes, selectedPath);
+  }
+
+  function restoreSelectedRowFocus() {
+    if (!selectedPath || promptOpen) return;
+    const path = selectedPath;
+    queueMicrotask(() => {
+      const el = wrapEl?.querySelector(`[data-path="${CSS.escape(path)}"]`);
+      if (el instanceof HTMLElement) el.focus();
+    });
+  }
+
   function closeMenu() {
+    const wasOpen = menuOpen;
     menuOpen = false;
+    if (wasOpen && !promptOpen) restoreSelectedRowFocus();
   }
 
   function openMenu(e: MouseEvent, node: FsNode | null) {
     e.preventDefault();
     e.stopPropagation();
+    if (node) selectNode(node);
     menuTarget = node;
     menuX = e.clientX;
     menuY = e.clientY;
     menuOpen = true;
+  }
+
+  function isMacPlatform(): boolean {
+    return typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/.test(navigator.platform);
+  }
+
+  function isTreeDeleteKey(e: KeyboardEvent): boolean {
+    if (e.repeat || e.isComposing || e.altKey || e.shiftKey) return false;
+    if (e.key === 'Delete' && !e.metaKey && !e.ctrlKey) return true;
+    if (!isMacPlatform() || e.key !== 'Backspace' || e.ctrlKey) return false;
+    return true;
+  }
+
+  function isTreeVisible(): boolean {
+    let el: HTMLElement | null = wrapEl;
+    while (el) {
+      const style = getComputedStyle(el);
+      if (style.visibility === 'hidden' || style.display === 'none') return false;
+      el = el.parentElement;
+    }
+    return true;
+  }
+
+  function onTreeKeydown(e: KeyboardEvent) {
+    if (!isTreeDeleteKey(e)) return;
+    if (promptOpen || menuOpen || deleting) return;
+    if (!isTreeVisible()) return;
+    const target = e.target;
+    if (target instanceof HTMLElement && target.closest('input, textarea, select, [contenteditable="true"]')) {
+      return;
+    }
+    const node = selectedNode();
+    if (!node) return;
+    e.preventDefault();
+    e.stopPropagation();
+    void onDelete(node);
   }
 
   /** Конец выделения при переименовании/создании файла: имя без последнего расширения. */
@@ -564,20 +624,26 @@
     }
   }
 
-  async function onDelete() {
-    if (!menuTarget) return;
-    const target = menuTarget;
+  async function onDelete(target?: FsNode | null) {
+    const node = target ?? menuTarget ?? selectedNode();
+    if (!node || deleting) return;
     closeMenu();
-    const ok = await onConfirm(
-      target.kind === 'directory'
-        ? $t('editor.tree.deleteFolder', { name: target.name })
-        : $t('editor.tree.deleteFile', { name: target.name }),
-    );
-    if (!ok) return;
+    deleting = true;
     try {
-      await deleteFsEntry(target.path);
+      const ok = await onConfirm(
+        node.kind === 'directory'
+          ? $t('editor.tree.deleteFolder', { name: node.name })
+          : $t('editor.tree.deleteFile', { name: node.name }),
+      );
+      if (!ok) return;
+      await deleteFsEntry(node.path);
+      if (selectedPath && (selectedPath === node.path || selectedPath.startsWith(`${node.path}/`))) {
+        selectedPath = null;
+      }
     } catch (e) {
       reportToastError(onToast, e);
+    } finally {
+      deleting = false;
     }
   }
 
@@ -757,7 +823,7 @@
         label: $t('editor.delete'),
         disabled: !canMutateTarget,
         danger: true,
-        onclick: () => void onDelete(),
+        onclick: () => void onDelete(menuTarget),
       },
     );
     items.push({ kind: 'submenu', id: 'actions', label: $t('editor.actions'), icon: Pencil, items: actionItems });
@@ -846,7 +912,7 @@
   }
 </script>
 
-<div class="wrap" oncontextmenu={(e) => openMenu(e, null)}>
+<div class="wrap" bind:this={wrapEl} oncontextmenu={(e) => openMenu(e, null)}>
   {#if filterOpen}
     <div class="tree-filter" oncontextmenu={(e) => e.stopPropagation()}>
       <Filter size={14} aria-hidden="true" />
@@ -875,7 +941,7 @@
       {/if}
     </div>
   {/if}
-  <div class="tree-body" role="tree" aria-label={$t('editor.tree.files')}>
+  <div class="tree-body" role="tree" tabindex="-1" aria-label={$t('editor.tree.files')} onkeydown={onTreeKeydown}>
   {#snippet tree(items: FsNode[], depth = 0)}
     <ul class="tree" style:--d={depth}>
       {#each items as node (node.path)}
@@ -884,12 +950,19 @@
             <button
               class="row"
               class:highlighted={highlighted === node.path}
+              class:selected={selectedPath === node.path}
               class:cut={$fsClipboard?.mode === 'cut' && $fsClipboard.path === node.path}
               class:git-ignored={$hasGitStore && node.ignored}
               class:search-excluded={isSearchExcluded(node.path, $searchExcludePaths)}
               type="button"
+              role="treeitem"
+              aria-selected={selectedPath === node.path}
+              aria-expanded={isDirOpen(node)}
               data-path={node.path}
-              onclick={() => toggle(node)}
+              onclick={() => {
+                selectNode(node);
+                toggle(node);
+              }}
               oncontextmenu={(e) => openMenu(e, node)}
             >
               <span class="chev">
@@ -912,6 +985,7 @@
             <button
               class="row file"
               class:highlighted={highlighted === node.path || activePath === node.path}
+              class:selected={selectedPath === node.path}
               class:changed-human={src === 'human'}
               class:changed-ai={src === 'ai'}
               class:cut={$fsClipboard?.mode === 'cut' && $fsClipboard.path === node.path}
@@ -919,9 +993,14 @@
               class:git-staged={$hasGitStore && $stagedPathsStore.has(node.path)}
               class:search-excluded={isSearchExcluded(node.path, $searchExcludePaths)}
               type="button"
+              role="treeitem"
+              aria-selected={selectedPath === node.path}
               data-path={node.path}
               title={src === 'human' ? $t('editor.you') : src === 'ai' ? $t('editor.aiCoder') : undefined}
-              onclick={() => onOpen(node.path)}
+              onclick={() => {
+                selectNode(node);
+                onOpen(node.path);
+              }}
               oncontextmenu={(e) => openMenu(e, node)}
             >
               <span class="chev"></span>
@@ -1089,8 +1168,14 @@
     background: var(--bg-hover);
   }
 
-  .row.highlighted {
+  .row.highlighted,
+  .row.selected {
     background: var(--accent-muted);
+  }
+
+  .row.selected {
+    outline: 1px solid var(--accent-hover, var(--accent));
+    outline-offset: -1px;
   }
 
   .row.cut {

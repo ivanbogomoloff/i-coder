@@ -17,6 +17,7 @@ import {
   loadRecentProjects,
   loadRootHandle,
   loadRootPath,
+  loadRootProjectId,
   forgetRecentProject as forgetRecentProjectRecord,
   rememberRecentCloudProject,
   rememberRecentNativeProject,
@@ -541,7 +542,7 @@ function startWorkspaceLsp(): void {
     .catch((e) => console.warn('failed to start LSP', e));
 }
 
-async function resetTabs(isStale?: () => boolean) {
+async function stopWorkspaceKeepingTabs(isStale?: () => boolean) {
   const [{ clearOpenFiles }, { cancelPlan }, { stopAllAgents }, { deactivateProjectHistory, flushProjectHistory }, { stopEmbeddingIndex }, { stopProjectLsp }] =
     await Promise.all([
       import('./editor'),
@@ -562,6 +563,20 @@ async function resetTabs(isStale?: () => boolean) {
   await flushProjectHistory();
   if (isStale?.()) return;
   clearOpenFiles();
+  const [{ resetGitState }, { stopProjectSearch }, { stopTreeSitter }] = await Promise.all([
+    import('../git/repo'),
+    import('../search/project-search'),
+    import('../treesitter/service'),
+  ]);
+  if (isStale?.()) return;
+  resetGitState();
+  stopProjectSearch();
+  stopTreeSitter();
+}
+
+async function resetTabs(isStale?: () => boolean) {
+  await stopWorkspaceKeepingTabs(isStale);
+  if (isStale?.()) return;
   ui.update((u) => ({
     ...u,
     openTabs: [],
@@ -569,6 +584,138 @@ async function resetTabs(isStale?: () => boolean) {
     split: null,
     focusedPane: 'main',
   }));
+}
+
+type EditorTabSnapshot = {
+  openTabs: string[];
+  activeTab: string | null;
+  split: { tabs: string[]; active: string | null } | null;
+  focusedPane: 'main' | 'split';
+};
+
+function snapshotEditorTabs(): EditorTabSnapshot {
+  const state = get(ui);
+  return {
+    openTabs: [...state.openTabs],
+    activeTab: state.activeTab,
+    split: state.split ? { tabs: [...state.split.tabs], active: state.split.active } : null,
+    focusedPane: state.focusedPane,
+  };
+}
+
+function restoreEditorTabs(snapshot: EditorTabSnapshot): void {
+  ui.update((state) => ({
+    ...state,
+    openTabs: snapshot.openTabs,
+    activeTab: snapshot.activeTab,
+    split: snapshot.split,
+    focusedPane: snapshot.focusedPane,
+  }));
+}
+
+async function currentProjectKeyForReload(
+  fs: AnyWorkspaceFs,
+  cloudId: string | null,
+  localProjectId: string | null,
+): Promise<string> {
+  if (fs instanceof IdbWorkspaceFs) {
+    return cloudId ? `cloud:${cloudId}` : `temp:${fs.projectId}`;
+  }
+  const projectId = localProjectId || (await rootProjectIdForOpen());
+  return `local:${projectId}`;
+}
+
+async function reopenCloudWorkspace(
+  projectId: string,
+  name: string,
+  updatedAt: string | undefined,
+  token: number,
+): Promise<void> {
+  const baseUpdatedAt = await openStep(token, () => resolveCloudUpdatedAt(projectId, updatedAt));
+  cloudBaseUpdatedAt.set(baseUpdatedAt);
+  const report = (p: SyncProgress) => {
+    syncProgress.set(p.phase === 'done' || p.phase === 'error' ? null : p);
+  };
+  let fs = await openStep(token, () => IdbWorkspaceFs.open(projectId, name));
+  const paths = await openStep(token, () => fs.listPaths(1));
+  if (paths.length === 0) {
+    report({ phase: 'download', doneBytes: 0, totalBytes: 0, message: tr('lib.fs.downloadingArchive') });
+    const archive = await openStep(token, () => downloadCloudArchive(projectId, report));
+    const entries = entriesFromArchive(archive);
+    checkpoint(token);
+    fs = await openStep(token, async () => {
+      const created = await IdbWorkspaceFs.createEmpty(projectId, name);
+      await created.replaceAll(entries);
+      return created;
+    });
+  }
+  checkpoint(token);
+  fsStore.set(fs);
+  workspaceName.set(name);
+  cloudProjectId.set(projectId);
+  workspaceMode.set('cloud');
+  cloudDirty.set(fs.dirty);
+  syncProgress.set(null);
+  await finishProjectOpen(token, `cloud:${projectId}`);
+}
+
+/**
+ * Re-open the current desktop project in this window so Git, LSP, and the tree
+ * pick up changes made outside the IDE (for example `git init`).
+ * Open tabs stay in `ui`; dirty editor buffers are re-read from disk.
+ */
+export async function reloadCurrentProject(): Promise<void> {
+  if (!isDesktop()) return;
+  const fs = getFs();
+  if (!fs || !get(fsReady)) return;
+
+  const tabs = snapshotEditorTabs();
+  const name = get(workspaceName);
+  const cloudId = get(cloudProjectId);
+  const mode = get(workspaceMode);
+  const link = await loadCloudLink();
+  const nativeRoot =
+    'rootPath' in fs && typeof fs.rootPath === 'string' && fs.rootPath.trim()
+      ? fs.rootPath
+      : await loadRootPath();
+  const localProjectId = nativeRoot ? await loadRootProjectId() : null;
+  const memorySession = mode === 'cloud' && !cloudId ? await loadLastMemorySession() : null;
+  const cloudUpdatedAt = get(cloudBaseUpdatedAt) ?? undefined;
+  const projectKey = await currentProjectKeyForReload(fs, cloudId, localProjectId);
+
+  await runProjectOpen((token) =>
+    withWorkspaceBusy(openingProjectMessage(name), async () => {
+      try {
+        await stopWorkspaceKeepingTabs(() => currentOpenEpoch() !== token);
+        restoreEditorTabs(tabs);
+        checkpoint(token);
+        if (nativeRoot) {
+          await activateLocalPath(nativeRoot, link, localProjectId ?? undefined, token);
+          return;
+        }
+        if (memorySession) {
+          const restored = await restoreMemorySession(memorySession, token);
+          if (!restored) throw new Error(tr('lib.fs.reloadFailed'));
+          return;
+        }
+        if (cloudId) {
+          await reopenCloudWorkspace(cloudId, name || fs.name, cloudUpdatedAt, token);
+          return;
+        }
+        throw new Error(tr('lib.fs.reloadFailed'));
+      } catch (error) {
+        restoreEditorTabs(tabs);
+        if (get(fsStore)) {
+          try {
+            await finishProjectOpen(token, projectKey);
+          } catch {
+            /* Keep the previous workspace if recovery itself fails. */
+          }
+        }
+        throw error;
+      }
+    }),
+  );
 }
 
 /** Drop cached cloud workspace files from IndexedDB so reopen downloads fresh and storage stays bounded. */

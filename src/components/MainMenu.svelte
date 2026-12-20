@@ -10,6 +10,8 @@
     FolderOpen,
     FolderX,
     Info,
+    LogOut,
+    RefreshCw,
     Save,
     Settings,
     Terminal,
@@ -45,6 +47,8 @@
     onExportProject,
     onShare,
     onCloseProject,
+    onReloadProject,
+    onQuit,
     onSettings,
     onAbout,
     onReport,
@@ -70,6 +74,8 @@
     onExportProject: () => void;
     onShare: () => void;
     onCloseProject: () => void;
+    onReloadProject?: () => void;
+    onQuit?: () => void;
     onSettings: () => void;
     onAbout: () => void;
     onReport: () => void;
@@ -260,6 +266,11 @@
           <Download size={14} /> {$t('shell.menu.downloadPc')}
         </button>
       {/if}
+      {#if desktop && onReloadProject}
+        <button class="brand-item" type="button" role="menuitem" onclick={() => run(onReloadProject)}>
+          <RefreshCw size={14} /> {$t('shell.menu.reloadProject')}
+        </button>
+      {/if}
       <button class="brand-item" type="button" role="menuitem" onclick={() => run(onCloseProject)}>
         <FolderX size={14} /> {$t('shell.menu.closeProject')}
       </button>
@@ -270,6 +281,11 @@
         <Info size={14} /> {$t('shell.menu.about')}
       </button>
       <ProductReportIssueItem onReport={() => run(onReport)} />
+      {#if desktop && onQuit}
+        <button class="brand-item" type="button" role="menuitem" onclick={() => run(onQuit)}>
+          <LogOut size={14} /> {$t('shell.menu.quit')}
+        </button>
+      {/if}
     </div>
   {/if}
 </div>

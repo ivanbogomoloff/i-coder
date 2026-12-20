@@ -321,6 +321,14 @@ export function isEditorPathDirty(path: string): boolean {
   return get(openFiles).some((f) => f.path === path && f.dirty);
 }
 
+/** True when any open editor buffer would be lost if tabs were reloaded from disk. */
+export function hasUnsavedEditorChanges(): boolean {
+  if (get(openFiles).some((file) => file.dirty)) return true;
+  const state = get(ui);
+  const tabs = [...state.openTabs, ...(state.split?.tabs ?? [])];
+  return tabs.some((path) => isEditorPathDirty(path));
+}
+
 function focusedPaneId(): EditorPaneId {
   const u = get(ui);
   return u.focusedPane === 'split' && u.split ? 'split' : 'main';

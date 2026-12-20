@@ -106,6 +106,12 @@ export async function openProjectInNewWindow(target: StartupProject): Promise<vo
   await invoke('open_project_in_new_window', { kind: target.kind, value: target.value });
 }
 
+/** Exit this desktop process. Other windows opened as separate processes stay running. */
+export async function quitDesktopApp(): Promise<void> {
+  const { invoke } = await import('@tauri-apps/api/core');
+  await invoke('quit_app');
+}
+
 /** OS directory picker. Returns null when the user cancels. */
 export async function pickNativeDirectory(): Promise<string | null> {
   const picked = await open({

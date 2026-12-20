@@ -88,6 +88,11 @@ fn temp_dir() -> String {
 }
 
 #[tauri::command]
+fn quit_app(app: tauri::AppHandle) {
+    app.exit(0);
+}
+
+#[tauri::command]
 fn allow_project_dir(app: tauri::AppHandle, path: String) -> Result<(), String> {
     let raw = std::path::PathBuf::from(&path);
     if !raw.is_absolute() {
@@ -308,6 +313,7 @@ pub fn run() {
             temp_dir,
             startup_project,
             open_project_in_new_window,
+            quit_app,
             auth_callback::listen_desktop_auth,
             http::http_loopback,
             local_kv::local_kv_get,

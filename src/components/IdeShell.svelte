@@ -50,6 +50,7 @@
     getWorkspace,
     isCloudDirty,
     openLocalFolder,
+    reloadCurrentProject,
     type RecentProject,
   } from '../lib/fs/store';
   import { MAX_RECENT_PROJECTS } from '../lib/fs/idb';
@@ -67,6 +68,7 @@
     getFocusedTab,
     getActiveFilePath,
     saveEditorFile,
+    hasUnsavedEditorChanges,
     showTab,
     openCommitSearchTab,
     type SettingsSection,
@@ -588,6 +590,39 @@
       if (!ok) return;
     }
     onCloseProject();
+  }
+
+  async function onBrandReloadProject() {
+    const memory = $workspaceMode === 'cloud' && !$cloudProjectId;
+    const dirtyCloud = !!$cloudProjectId && isCloudDirty();
+    if (hasUnsavedEditorChanges()) {
+      const ok = await onConfirm($t('shell.unsavedReload'));
+      if (!ok) return;
+    } else if (memory || dirtyCloud) {
+      const ok = await onConfirm($t('shell.unsavedClose'));
+      if (!ok) return;
+    }
+    try {
+      await reloadCurrentProject();
+      await onRefreshRecent();
+    } catch (e) {
+      reportToastError(onToast, e);
+    }
+  }
+
+  async function onBrandQuit() {
+    const memory = $workspaceMode === 'cloud' && !$cloudProjectId;
+    const dirtyCloud = !!$cloudProjectId && isCloudDirty();
+    if (memory || dirtyCloud) {
+      const ok = await onConfirm($t('shell.unsavedClose'));
+      if (!ok) return;
+    }
+    try {
+      const { quitDesktopApp } = await import('../lib/fs/tauri-workspace');
+      await quitDesktopApp();
+    } catch (e) {
+      reportToastError(onToast, e);
+    }
   }
 
   function onBrandShare() {
@@ -1316,6 +1351,8 @@
       onExportProject={() => void onBrandExportProject()}
       onShare={onBrandShare}
       onCloseProject={onBrandCloseProject}
+      onReloadProject={() => void onBrandReloadProject()}
+      onQuit={() => void onBrandQuit()}
       onSettings={onBrandSettings}
       onAbout={onBrandAbout}
       onReport={onBrandReport}

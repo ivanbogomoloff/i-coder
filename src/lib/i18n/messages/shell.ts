@@ -101,6 +101,8 @@ export const shell = {
     'shell.menu.export': 'Export',
     'shell.menu.downloadPc': 'Download to this computer',
     'shell.menu.closeProject': 'Close project',
+    'shell.menu.reloadProject': 'Reload project',
+    'shell.menu.quit': 'Quit',
     'shell.menu.about': 'About',
 
     'shell.cloud.title': 'Cloud projects',
@@ -144,6 +146,7 @@ export const shell = {
 
     'shell.unsavedBeforeUnload': 'Changes that are not synced to the cloud will be lost.',
     'shell.unsavedClose': 'The project is not saved. If you close it now, unsaved data will be lost.',
+    'shell.unsavedReload': 'Unsaved editor changes will be lost if you reload the project.',
 
     'shell.project.fallback': 'project',
     'shell.project.untitled': 'New project',
@@ -339,6 +342,8 @@ export const shell = {
     'shell.menu.export': 'Экспортировать',
     'shell.menu.downloadPc': 'Скачать на ПК',
     'shell.menu.closeProject': 'Закрыть проект',
+    'shell.menu.reloadProject': 'Перезагрузить проект',
+    'shell.menu.quit': 'Выход',
     'shell.menu.about': 'О программе',
 
     'shell.cloud.title': 'Облачные проекты',
@@ -383,6 +388,7 @@ export const shell = {
     'shell.unsavedBeforeUnload': 'Несинхронизированные с облаком изменения будут потеряны.',
     'shell.unsavedClose':
       'Проект не сохранён. Если закрыть его сейчас, несохранённые данные будут потеряны.',
+    'shell.unsavedReload': 'Несохранённые правки в редакторе будут потеряны при перезагрузке проекта.',
 
     'shell.project.fallback': 'проект',
     'shell.project.untitled': 'Новый проект',
