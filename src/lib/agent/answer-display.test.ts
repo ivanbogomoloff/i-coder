@@ -44,6 +44,7 @@ describe('buildAnswerDisplayItems', () => {
     if (items[0].kind === 'action') {
       expect(items[0].seg.name).toBe('create_file');
       expect(items[0].seg.path).toBe('main.go');
+      expect(items[0].createdAt).toBe(assistant.createdAt);
     }
     expect(items[1].kind).toBe('text');
     if (items[1].kind === 'text') {

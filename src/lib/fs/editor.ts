@@ -446,6 +446,7 @@ export function ensurePlanTabOpen(sessionId: string, focus = true) {
       openTabs,
       activeTab: focus ? tab : u.activeTab,
       focusedPane: focus ? 'main' : u.focusedPane,
+      editorVisible: focus ? true : u.editorVisible,
     };
   });
 }
@@ -524,7 +525,7 @@ function addTabToPane(u: UiState, pane: EditorPaneId, path: string): UiState {
   if (isVirtualTab(path)) {
     // Virtual tabs only on main.
     const openTabs = u.openTabs.includes(path) ? u.openTabs : [...u.openTabs, path];
-    return { ...u, openTabs, activeTab: path, focusedPane: 'main' };
+    return { ...u, openTabs, activeTab: path, focusedPane: 'main', editorVisible: true };
   }
   if (pane === 'split' && u.split) {
     const tabs = u.split.tabs.includes(path) ? u.split.tabs : [...u.split.tabs, path];
@@ -532,10 +533,11 @@ function addTabToPane(u: UiState, pane: EditorPaneId, path: string): UiState {
       ...u,
       split: { tabs, active: path },
       focusedPane: 'split',
+      editorVisible: true,
     };
   }
   const openTabs = u.openTabs.includes(path) ? u.openTabs : [...u.openTabs, path];
-  return { ...u, openTabs, activeTab: path, focusedPane: 'main' };
+  return { ...u, openTabs, activeTab: path, focusedPane: 'main', editorVisible: true };
 }
 
 export async function openMediaTab(path: string) {

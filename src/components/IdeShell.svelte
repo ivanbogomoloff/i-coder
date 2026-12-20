@@ -167,6 +167,7 @@
     jumpHistory,
   } from '../lib/editor/jump-history';
   import { attachDesktopEditMenu } from '../lib/editor/native-edit';
+  import { matchesPhysical } from '../lib/editor/physical-mod';
   import { authState, refreshAuth } from '../lib/stores/auth';
   import { buildLabel } from '../lib/build-info';
   import { intlLocale, locale, t } from '../lib/i18n';
@@ -455,12 +456,13 @@
         return;
       }
       if (e.defaultPrevented) return;
-      const key = e.key.toLowerCase();
-      if (key !== 's' && key !== 'n') return;
+      const save = matchesPhysical(e, 'KeyS');
+      const create = matchesPhysical(e, 'KeyN');
+      if (!save && !create) return;
       if (isForeignTypingTarget(e.target)) return;
       e.preventDefault();
       e.stopPropagation();
-      if (key === 's') {
+      if (save) {
         void saveEditorFile().catch((err) => reportToastError(onToast, err));
         return;
       }

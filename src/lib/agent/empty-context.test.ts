@@ -62,4 +62,22 @@ describe('emptyContextParts', () => {
       estimateEmptyContextTokens(base),
     );
   });
+
+  it('includes the same host environment block the run sends', () => {
+    const { system } = emptyContextParts({
+      ...base,
+      hostEnvironment: {
+        os: 'linux',
+        arch: 'x86_64',
+        shell: '/bin/bash',
+        date: '2026-12-20',
+        installedCli: ['rg', 'git'],
+        uid: 1000,
+        gid: 1000,
+      },
+    });
+    expect(system).toContain('### HOST ENVIRONMENT');
+    expect(system).toContain('- Date: 2026-12-20');
+    expect(system).toContain('- Installed CLI: rg, git');
+  });
 });

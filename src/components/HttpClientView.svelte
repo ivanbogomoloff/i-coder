@@ -22,6 +22,7 @@
   import { indentConfig, normalizeIndentType, normalizeTabSize } from '../lib/editor/indent';
   import { multiCaret } from '../lib/editor/multi-caret';
   import { findWidget } from '../lib/editor/find-widget';
+  import { layoutIndependentKeymap } from '../lib/editor/layout-independent-keymap';
   import { physicalModHandlers } from '../lib/editor/physical-mod';
   import { indentFoldService } from '../lib/editor/fold';
   import {
@@ -478,6 +479,7 @@
                 return true;
               },
             }),
+            layoutIndependentKeymap(),
             keymap.of([
               {
                 key: 'Mod-f',
@@ -827,6 +829,7 @@
             onKeyG: findNext,
             onShiftKeyG: findPrevious,
           }),
+          layoutIndependentKeymap(),
           keymap.of([
             {
               key: 'Mod-Enter',

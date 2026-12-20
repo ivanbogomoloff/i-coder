@@ -8,6 +8,7 @@
   import ProviderCapabilitiesFields from './ProviderCapabilitiesFields.svelte';
   import ProviderConnectionFields from './ProviderConnectionFields.svelte';
   import ProviderNetworkFields from './ProviderNetworkFields.svelte';
+  import ProviderSecurityFields from './ProviderSecurityFields.svelte';
   import {
     MODEL_FORM_TABS,
     modelFormTabBadge,
@@ -220,6 +221,16 @@
     hidden={tab !== 'network'}
   >
     <ProviderNetworkFields bind:model />
+  </div>
+
+  <div
+    id="model-form-panel-security"
+    role="tabpanel"
+    class="model-form-panel"
+    aria-labelledby="model-form-tab-security"
+    hidden={tab !== 'security'}
+  >
+    <ProviderSecurityFields bind:model />
   </div>
 
   <footer class="model-form-footer">

@@ -288,6 +288,40 @@ describe('terminal mode prompt and snapshot', () => {
     expect(snap).not.toMatch(/[А-Яа-яЁё]/);
   });
 
+  it('does not forbid leaving the project when confineToProject is off', () => {
+    const prompt = buildImmutableSystemPrompt({
+      provider: 'openai',
+      mode: 'terminal',
+      ru: false,
+    });
+    expect(prompt).not.toContain('outside the project root is refused');
+    expect(prompt).not.toContain('Leaving the project root is forbidden');
+    const snap = buildContextSnapshotText(terminalBase);
+    expect(snap).not.toContain('Leaving the project root is forbidden');
+  });
+
+  it('lists enabled path, program and URL restrictions', () => {
+    const prompt = buildImmutableSystemPrompt({
+      provider: 'openai',
+      mode: 'terminal',
+      ru: false,
+      terminalSecurity: {
+        confineToProject: true,
+        denyPaths: true,
+        denyPathGlobs: '/etc',
+        denyPrograms: true,
+        denyProgramsList: 'ssh',
+        denyUrls: true,
+        denyUrlGlobs: 'https://evil.example',
+      },
+    });
+    expect(prompt).toContain('outside the project root is refused');
+    expect(prompt).toContain('# MODEL SECURITY');
+    expect(prompt).toContain('/etc');
+    expect(prompt).toContain('ssh');
+    expect(prompt).toContain('https://evil.example');
+  });
+
   it('does not add a root line outside terminal mode', () => {
     const snap = buildContextSnapshotText({ ...terminalBase, mode: 'agent' });
     expect(snap).not.toContain('/Users/me/demo');
@@ -596,5 +630,79 @@ describe('automation script chat prompt', () => {
     expect(snap).toContain('return currentDir;');
     expect(snap).toContain('OUT=dist');
     clearAutomationScriptBuffer();
+  });
+});
+
+describe('host environment block', () => {
+  const host = {
+    os: 'linux',
+    arch: 'x86_64',
+    shell: '/bin/bash',
+    date: '2026-12-20',
+    installedCli: ['rg', 'grep', 'curl', 'git', 'docker'],
+    uid: 1000,
+    gid: 1000,
+  };
+
+  it('appends the block for plan, agent, terminal and general', () => {
+    for (const mode of ['plan', 'agent', 'terminal', 'general'] as const) {
+      const prompt = buildImmutableSystemPrompt({
+        provider: 'openai',
+        mode,
+        ru: true,
+        hostEnvironment: host,
+      });
+      expect(prompt).toContain('### HOST ENVIRONMENT');
+      expect(prompt).toContain('- OS: linux');
+      expect(prompt).toContain('- Date: 2026-12-20');
+      expect(prompt).toContain('- Installed CLI: rg, grep, curl, git, docker');
+      expect(prompt).toContain('Host UID=1000, GID=1000');
+      expect(prompt).not.toContain('- User:');
+      expect(prompt).not.toContain('- Groups:');
+    }
+  });
+
+  it('omits the block for ask, browser, missing snapshot and special chats', () => {
+    expect(
+      buildImmutableSystemPrompt({ provider: 'openai', mode: 'ask', ru: true, hostEnvironment: host }),
+    ).not.toContain('HOST ENVIRONMENT');
+    expect(
+      buildImmutableSystemPrompt({
+        provider: 'openai',
+        mode: 'browser',
+        ru: true,
+        hostEnvironment: host,
+      }),
+    ).not.toContain('HOST ENVIRONMENT');
+    expect(buildImmutableSystemPrompt({ provider: 'openai', mode: 'agent', ru: true })).not.toContain(
+      'HOST ENVIRONMENT',
+    );
+    expect(
+      buildImmutableSystemPrompt({
+        provider: 'openai',
+        mode: 'agent',
+        ru: true,
+        conflictResolve: true,
+        hostEnvironment: host,
+      }),
+    ).not.toContain('HOST ENVIRONMENT');
+  });
+
+  it('lists only installed tools and adds docker permissions only on linux with docker', () => {
+    const mac = buildImmutableSystemPrompt({
+      provider: 'openai',
+      mode: 'agent',
+      hostEnvironment: { ...host, os: 'macos', uid: undefined, gid: undefined },
+    });
+    expect(mac).toContain('- Installed CLI: rg, grep, curl, git, docker');
+    expect(mac).not.toContain('Docker / Permissions');
+    const noDocker = buildImmutableSystemPrompt({
+      provider: 'openai',
+      mode: 'agent',
+      hostEnvironment: { ...host, installedCli: ['rg', 'git'] },
+    });
+    expect(noDocker).toContain('- Installed CLI: rg, git');
+    expect(noDocker).not.toContain('- Installed CLI: rg, git, curl');
+    expect(noDocker).not.toContain('Docker / Permissions');
   });
 });

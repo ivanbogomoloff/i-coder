@@ -8,6 +8,85 @@ export type PhysicalModHit = {
   shift: boolean;
 };
 
+/** Unshifted Latin / US key names for shortcut matching. */
+const CODE_TO_LATIN: Record<string, string> = {
+  Slash: '/',
+  BracketLeft: '[',
+  BracketRight: ']',
+  Backslash: '\\',
+  Minus: '-',
+  Equal: '=',
+  Comma: ',',
+  Period: '.',
+  Quote: "'",
+  Semicolon: ';',
+  Backquote: '`',
+};
+
+const LATIN_TO_CODE: Record<string, string> = {
+  '/': 'Slash',
+  '[': 'BracketLeft',
+  ']': 'BracketRight',
+  '\\': 'Backslash',
+  '-': 'Minus',
+  '=': 'Equal',
+  ',': 'Comma',
+  '.': 'Period',
+  "'": 'Quote',
+  ';': 'Semicolon',
+  '`': 'Backquote',
+};
+
+/**
+ * Physical key id (`KeyS`, `Slash`, …). Prefers `event.code`.
+ * When `code` is empty, a Latin letter or US punctuation maps back to that
+ * code, and Russian ЙЦУКЕН `а` / `п` stand in for F / G.
+ */
+export function physicalCode(event: Pick<KeyboardEvent, 'code' | 'key'>): string {
+  if (event.code) return event.code;
+  const raw = event.key;
+  if (!raw) return '';
+  const lower = raw.toLowerCase();
+  if (lower.length === 1 && lower >= 'a' && lower <= 'z') return `Key${lower.toUpperCase()}`;
+  if (lower === 'а') return 'KeyF';
+  if (lower === 'п') return 'KeyG';
+  if (raw.length === 1 && raw >= '0' && raw <= '9') return `Digit${raw}`;
+  return LATIN_TO_CODE[raw] ?? '';
+}
+
+export function matchesPhysical(event: Pick<KeyboardEvent, 'code' | 'key'>, code: string): boolean {
+  return physicalCode(event) === code;
+}
+
+/** Latin / US character for a physical `event.code`, independent of layout. */
+export function latinKeyFromCode(code: string): string | null {
+  if (code.startsWith('Key') && code.length === 4) {
+    const letter = code.charAt(3);
+    if (letter >= 'A' && letter <= 'Z') return letter.toLowerCase();
+  }
+  if (code.startsWith('Digit') && code.length === 6) {
+    const digit = code.charAt(5);
+    if (digit >= '0' && digit <= '9') return digit;
+  }
+  if (code.startsWith('Numpad') && code.length === 7) {
+    const digit = code.charAt(6);
+    if (digit >= '0' && digit <= '9') return digit;
+  }
+  return CODE_TO_LATIN[code] ?? null;
+}
+
+function keysMatchLatin(eventKey: string, latin: string): boolean {
+  if (eventKey === latin) return true;
+  return latin.length === 1 && latin >= 'a' && latin <= 'z' && eventKey.toLowerCase() === latin;
+}
+
+/** True when `event.key` is already the Latin / US character for this physical key. */
+export function eventKeyMatchesLatin(event: Pick<KeyboardEvent, 'code' | 'key'>): boolean {
+  const latin = latinKeyFromCode(physicalCode(event));
+  if (!latin) return true;
+  return keysMatchLatin(event.key, latin);
+}
+
 /**
  * Ctrl or Cmd, not both, and not Alt.
  * `KeyF` / `KeyG` come from `event.code`, so the shortcut follows the physical key.

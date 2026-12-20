@@ -71,6 +71,8 @@
     commandStillRunning,
     commandText,
     editPreview,
+    formatActivityTime,
+    formatActivityTimeTitle,
     needsBubbleExpand,
     otherActionText,
   } from '../lib/chat/activity-bubble';
@@ -630,6 +632,14 @@
     return d.toLocaleString(intlLocale($locale));
   }
 
+  function activityTimeLabel(ts: number | undefined): string {
+    return formatActivityTime(ts) ?? '';
+  }
+
+  function activityTimeTitle(ts: number | undefined): string {
+    return formatActivityTimeTitle(ts, intlLocale($locale));
+  }
+
   function errorCodeLine(traceId: string | undefined | null): string {
     const id = (traceId ?? '').trim() || '—';
     return $t('chat.error.code', { id });
@@ -838,6 +848,8 @@
                         ? editText
                         : preview.rows.map((row) => row.text).join('\n'),
                     ])}
+                    time={activityTimeLabel(block.at)}
+                    timeTitle={activityTimeTitle(block.at)}
                     onTitle={filePath ? () => openPath(pathToOpen(filePath)) : undefined}
                     onDiff={hasDiff ? () => openReviewedFile(turnId, filePath) : undefined}
                   />
@@ -856,6 +868,8 @@
                     canExpand={needsBubbleExpand([command, output])}
                     headerActionLabel={$t('chat.action.copy')}
                     headerActionIcon
+                    time={activityTimeLabel(block.at)}
+                    timeTitle={activityTimeTitle(block.at)}
                     onHeaderAction={() => void copyReviewedCommand(command)}
                   />
                 {:else}
@@ -877,6 +891,8 @@
                     language={actionLang(seg)}
                     path={filePath}
                     canExpand={needsBubbleExpand([payload])}
+                    time={activityTimeLabel(block.at)}
+                    timeTitle={activityTimeTitle(block.at)}
                     onTitle={
                       filePath
                         ? () => openPath(pathToOpen(filePath))

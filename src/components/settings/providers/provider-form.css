@@ -487,6 +487,42 @@
   font-size: 0.8rem;
 }
 
+.check-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+  margin: 0.85rem 0 0;
+  cursor: pointer;
+}
+
+.check-row input {
+  margin-top: 0.2rem;
+  flex-shrink: 0;
+}
+
+.check-label {
+  display: block;
+  font-size: 0.9rem;
+  font-weight: 500;
+}
+
+.check-row .hint {
+  display: block;
+  margin-top: 0.25rem;
+}
+
+.security-list {
+  margin: 0.45rem 0 0 1.55rem;
+}
+
+.security-list textarea {
+  width: 100%;
+  box-sizing: border-box;
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  resize: vertical;
+}
+
 @media (max-width: 720px) {
   .model-form-head,
   .pair-row,

@@ -23,6 +23,8 @@
     canExpand = false,
     headerActionLabel = '',
     headerActionIcon = false,
+    time = '',
+    timeTitle = '',
     onTitle,
     onHeaderAction,
     onDiff,
@@ -40,6 +42,8 @@
     canExpand?: boolean;
     headerActionLabel?: string;
     headerActionIcon?: boolean;
+    time?: string;
+    timeTitle?: string;
     onTitle?: () => void;
     onHeaderAction?: () => void;
     onDiff?: () => void;
@@ -72,6 +76,9 @@
         {#if added}<span class="added">+{added}</span>{/if}
         {#if deleted}<span class="deleted">−{deleted}</span>{/if}
       </span>
+    {/if}
+    {#if time}
+      <time class="bubble-time" title={timeTitle || time}>{time}</time>
     {/if}
     <span class="bubble-actions">
       {#if onDiff}
@@ -189,6 +196,15 @@
     flex-shrink: 0;
     font-variant-numeric: tabular-nums;
     font-weight: 600;
+  }
+
+  .bubble-time {
+    flex-shrink: 0;
+    color: var(--fg-muted);
+    font-variant-numeric: tabular-nums;
+    font-size: 0.7rem;
+    font-weight: 500;
+    white-space: nowrap;
   }
 
   .added {

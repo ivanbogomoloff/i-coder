@@ -12,6 +12,7 @@ import {
 import { EditorSelection, type EditorState, type Extension } from '@codemirror/state';
 import { EditorView, runScopeHandlers, type Panel, type ViewUpdate } from '@codemirror/view';
 import { locale, tr } from '../i18n';
+import { matchesPhysical } from './physical-mod';
 
 const MATCH_CAP = 999;
 
@@ -164,7 +165,7 @@ class FindWidget implements Panel {
     });
     this.searchField.addEventListener('keydown', (event) => {
       const mod = (event.metaKey || event.ctrlKey) && !(event.metaKey && event.ctrlKey);
-      if (!mod || event.altKey || event.shiftKey || event.key.toLowerCase() !== 'v') return;
+      if (!mod || event.altKey || event.shiftKey || !matchesPhysical(event, 'KeyV')) return;
       // Не preventDefault: вставка должна пройти. К следующему кадру значение уже в поле.
       requestAnimationFrame(() => {
         if (!this.searchField.isConnected) return;

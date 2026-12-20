@@ -540,6 +540,22 @@ describe('session mode and request', () => {
     expect(doc.sessions[0]?.fileProtocol).toBe('line-patches');
     expect(doc.sessions[1]?.fileProtocol).toBe('search-replace');
   });
+
+  it('keeps a stored prompt date and drops an invalid one', () => {
+    const doc = normalizeProjectChat(
+      {
+        version: 2,
+        activeId: 's1',
+        sessions: [
+          { id: 's1', n: 1, messages: [], plan: null, promptDate: '2026-12-20' },
+          { id: 's2', n: 2, messages: [], plan: null, promptDate: 'yesterday' },
+        ],
+      },
+      null,
+    );
+    expect(doc.sessions[0]?.promptDate).toBe('2026-12-20');
+    expect(doc.sessions[1]?.promptDate).toBeUndefined();
+  });
 });
 
 describe('openArchivedChatSession', () => {

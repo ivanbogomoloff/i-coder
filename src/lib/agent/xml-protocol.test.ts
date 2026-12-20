@@ -1424,6 +1424,20 @@ describe('web tools', () => {
     });
     expect(http?.content).toContain('not allowed in an HTTP chat');
   });
+
+  it('refuses fetch_page_text when the model URL restriction matches', async () => {
+    const [page] = await executeXmlActions(
+      [{ type: 'fetch_page_text', url: 'https://evil.example/docs' }],
+      {
+        ...ctx,
+        mode: 'ask',
+        security: { denyUrls: true, denyUrlGlobs: 'https://evil.example' },
+      },
+    );
+    expect(page?.content).toContain('Error (fetch_page_text)');
+    expect(page?.content).toContain('evil.example');
+    expect(page?.content).not.toContain('десктоп');
+  });
 });
 
 describe('browser tools', () => {

@@ -29,6 +29,7 @@ import {
 import { langFor } from '../editor/languages';
 import { reviewExtension } from './review-gutter';
 import { findWidget } from '../editor/find-widget';
+import { layoutIndependentKeymap } from '../editor/layout-independent-keymap';
 import { physicalModHandlers } from '../editor/physical-mod';
 import { normalizeEditorTheme, themeExtension, type EditorThemeId } from '../editor/themes';
 import type { DiffViewMode } from '../types';
@@ -189,6 +190,7 @@ function searchExtension(): Extension[] {
       onKeyG: findNext,
       onShiftKeyG: findPrevious,
     }),
+    layoutIndependentKeymap(),
     keymap.of([...searchKeymap]),
     EditorView.updateListener.of((update) => {
       if (!update.selectionSet) return;

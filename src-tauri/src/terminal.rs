@@ -279,7 +279,7 @@ fn find_session(state: &TerminalState, id: &str) -> Result<Arc<Session>, String>
         .ok_or_else(|| "Терминал не найден".to_string())
 }
 
-fn default_shell() -> String {
+pub(crate) fn default_shell() -> String {
     #[cfg(windows)]
     {
         std::env::var("COMSPEC").unwrap_or_else(|_| "cmd.exe".into())

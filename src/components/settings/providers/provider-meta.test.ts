@@ -55,8 +55,8 @@ describe('provider form meta', () => {
     expect(providerFormMeta('icoder_pro')).toEqual(PROVIDER_FORM_META.openai);
   });
 
-  it('exposes the three dialog tabs in order', () => {
-    expect(MODEL_FORM_TABS.map((tab) => tab.id)).toEqual(['main', 'capabilities', 'network']);
+  it('exposes the four dialog tabs in order', () => {
+    expect(MODEL_FORM_TABS.map((tab) => tab.id)).toEqual(['main', 'capabilities', 'network', 'security']);
   });
 });
 
@@ -111,5 +111,22 @@ describe('model form tab badges', () => {
       ),
     ).toBe(3);
     expect(modelFormTabBadge('capabilities', model({ proxyUrl: 'http://localhost:8787/proxy' }))).toBe(0);
+  });
+
+  it('counts enabled security checkboxes', () => {
+    expect(modelFormTabBadge('security', model())).toBe(0);
+    expect(
+      modelFormTabBadge(
+        'security',
+        model({
+          security: {
+            confineToProject: true,
+            denyPaths: true,
+            denyPathGlobs: '/etc',
+            denyUrls: true,
+          },
+        }),
+      ),
+    ).toBe(3);
   });
 });

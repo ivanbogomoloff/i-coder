@@ -98,7 +98,7 @@ describe('findWidget', () => {
     const input = searchField(view);
     input.focus();
     input.dispatchEvent(
-      new KeyboardEvent('keydown', { key: 'v', code: 'KeyV', ctrlKey: true, bubbles: true }),
+      new KeyboardEvent('keydown', { key: 'м', code: 'KeyV', ctrlKey: true, bubbles: true }),
     );
     input.value = 'alpha';
     await new Promise((resolve) => requestAnimationFrame(resolve));

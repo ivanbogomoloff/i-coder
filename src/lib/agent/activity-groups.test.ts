@@ -128,7 +128,37 @@ describe('buildActivityGroups', () => {
     expect(groups.map((g) => g.label)).toEqual(['Research', 'Terminal']);
     expect(groups[1].blocks.map((b) => b.seg?.path)).toEqual(['npm test']);
     expect(groups[1].blocks[0].result?.id).toBe('c1');
+    expect(groups[1].blocks[0].at).toBe(cmd.createdAt);
     expect(isExploreOnlyActivity(groups)).toBe(false);
+  });
+
+  it('uses the assistant time when the action has no tool result yet', () => {
+    const assistant = msg({
+      id: 'a-pending',
+      role: 'assistant',
+      createdAt: 1_700_000_000_000,
+      content: '<edit_file path="b.ts">x</edit_file>',
+    });
+    const groups = buildActivityGroups(buildAnswerDisplayItems([assistant], segmentsFor));
+    expect(groups[0].blocks[0].at).toBe(1_700_000_000_000);
+  });
+
+  it('prefers the tool result time over the assistant time', () => {
+    const assistant = msg({
+      id: 'a-edit',
+      role: 'assistant',
+      createdAt: 1_700_000_000_000,
+      content: '<edit_file path="b.ts">x</edit_file>',
+    });
+    const edit = msg({
+      id: 't-edit',
+      role: 'tool',
+      toolName: 'edit_file',
+      createdAt: 1_700_000_000_500,
+      content: 'РЕЗУЛЬТАТ edit_file для b.ts',
+    });
+    const groups = buildActivityGroups(buildAnswerDisplayItems([assistant, edit], segmentsFor));
+    expect(groups[0].blocks[0].at).toBe(1_700_000_000_500);
   });
 
   it('shows a command that has no assistant segment as a terminal result', () => {
@@ -136,6 +166,7 @@ describe('buildActivityGroups', () => {
     const groups = buildActivityGroups(buildAnswerDisplayItems([cmd], segmentsFor));
     expect(groups.map((g) => g.label)).toEqual(['Terminal']);
     expect(groups[0].blocks[0].result?.id).toBe('c2');
+    expect(groups[0].blocks[0].at).toBe(cmd.createdAt);
   });
 
   it('uses a present-tense status for run_command', () => {

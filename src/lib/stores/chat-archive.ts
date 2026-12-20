@@ -34,6 +34,7 @@ export type ChatArchiveEntry = {
   modelId: string | null;
   request: ModelRequestSettings;
   fileProtocol: FileEditMode;
+  promptDate?: string;
   pinnedSkillIds?: string[];
   conflictResolve?: boolean;
   httpClient?: HttpClientSession;
@@ -83,6 +84,7 @@ function toEntry(session: ChatSession, createdAt: number): ChatArchiveEntry {
     modelId: session.modelId,
     request: session.request,
     fileProtocol: session.fileProtocol,
+    ...(session.promptDate ? { promptDate: session.promptDate } : {}),
     ...(session.pinnedSkillIds?.length ? { pinnedSkillIds: session.pinnedSkillIds } : {}),
     ...(session.conflictResolve ? { conflictResolve: true } : {}),
     ...(session.httpClient ? { httpClient: session.httpClient } : {}),
@@ -136,6 +138,10 @@ function normalizeEntry(raw: unknown): ChatArchiveEntry | null {
       : 0;
   const n = typeof entry.n === 'number' && entry.n > 0 ? Math.floor(entry.n) : 1;
   const fileProtocol: FileEditMode = entry.fileProtocol === 'line-patches' ? 'line-patches' : 'search-replace';
+  const promptDate =
+    typeof entry.promptDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(entry.promptDate)
+      ? entry.promptDate
+      : undefined;
   const httpClient =
     entry.httpClient && typeof entry.httpClient === 'object' && typeof entry.httpClient.path === 'string'
       ? entry.httpClient
@@ -175,6 +181,7 @@ function normalizeEntry(raw: unknown): ChatArchiveEntry | null {
     modelId: typeof entry.modelId === 'string' && entry.modelId ? entry.modelId : null,
     request: normalizeModelRequest(entry.request),
     fileProtocol,
+    ...(promptDate ? { promptDate } : {}),
     ...(pinnedSkillIds.length ? { pinnedSkillIds } : {}),
     ...(entry.conflictResolve === true ? { conflictResolve: true } : {}),
     ...(httpClient ? { httpClient } : {}),

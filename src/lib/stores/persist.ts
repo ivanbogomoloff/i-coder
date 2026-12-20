@@ -21,6 +21,7 @@ import {
   ICODER_LITE_BUILTIN_ID,
   normalizeDiffViewMode,
   normalizeFolderViewMode,
+  normalizeModelSecurity,
   normalizeReplyLanguage,
   type ReplyLanguage,
 } from '../types';
@@ -291,8 +292,14 @@ function normalizeImportedModel(raw: unknown, legacyReply?: ReplyLanguage): LlmM
       ? { retryBackoffSeconds: boundedInt(m.retryBackoffSeconds, 0, 300) }
       : {}),
     ...replyLanguageField(provider, m.replyLanguage, legacyReply),
+    ...securityField(m.security),
     folderId,
   };
+}
+
+function securityField(raw: unknown): { security: NonNullable<LlmModel['security']> } | Record<string, never> {
+  const security = normalizeModelSecurity(raw);
+  return security ? { security } : {};
 }
 
 function replyLanguageField(

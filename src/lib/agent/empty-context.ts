@@ -1,5 +1,6 @@
-import type { ChatMode, FileEditMode, ProviderId } from '../types';
+import type { ChatMode, FileEditMode, ModelSecurity, ProviderId } from '../types';
 import { estimateInputTokens } from './context-budget';
+import type { HostEnvironmentPrompt } from './host-environment';
 import {
   buildContextSnapshotText,
   buildImmutableSystemPrompt,
@@ -32,6 +33,10 @@ export type EmptyContextOpts = {
   mcpCatalog?: string;
   /** General mode: false when the project has no local folder. */
   terminalAvailable?: boolean;
+  /** Same host snapshot the live system prompt uses. */
+  hostEnvironment?: HostEnvironmentPrompt | null;
+  /** Same model restrictions the live system prompt uses. */
+  terminalSecurity?: ModelSecurity;
 };
 
 /** Protocol + IDE snapshot with files closed and no chat history. */
@@ -56,6 +61,8 @@ export function emptyContextParts(opts: EmptyContextOpts): { system: string; sna
     webTools: opts.webTools,
     mcpTools: opts.mcpTools,
     terminalAvailable: opts.terminalAvailable,
+    hostEnvironment: opts.hostEnvironment,
+    terminalSecurity: opts.terminalSecurity,
   };
   const catalog =
     opts.conflictResolve || opts.explainDiff || !opts.mcpCatalog?.trim() ? '' : `\n\n${opts.mcpCatalog}`;

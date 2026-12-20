@@ -324,7 +324,9 @@ pre {
 html.desktop-app,
 html.desktop-app body,
 html.desktop-app #app {
-  overflow: hidden;
+  /* clip, not hidden: WebKitGTK treats overflow:hidden as a scroll container
+     and can clip or paint over fixed/popover descendants. */
+  overflow: clip;
   overscroll-behavior: none;
 }
 

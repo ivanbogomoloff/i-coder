@@ -4,6 +4,7 @@ mod clipboard;
 mod db;
 mod fetch_page_text;
 mod git;
+mod host_env;
 mod http;
 mod local_kv;
 mod lsp;
@@ -323,6 +324,7 @@ pub fn run() {
             local_kv::local_kv_dump,
             local_kv::local_kv_clear,
             git::git_available,
+            host_env::host_environment,
             git::git_log,
             git::git_log_line,
             git::git_conflict_paths,

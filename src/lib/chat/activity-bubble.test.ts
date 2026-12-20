@@ -12,10 +12,12 @@ vi.mock('../fs/store', () => ({
 import { recordAgentCreate, recordAgentEdit, resetAgentReview } from '../agent/agent-review';
 import type { DisplaySegment } from '../agent/display-segments';
 import {
+  activityActionTime,
   commandOutput,
   commandStillRunning,
   commandText,
   editPreview,
+  formatActivityTime,
   needsBubbleExpand,
   otherActionText,
 } from './activity-bubble';
@@ -165,6 +167,34 @@ describe('otherActionText', () => {
     );
     expect(text).toContain('# Laravel for Agents');
     expect(text.startsWith('https://laravel.com/for/agents')).toBe(false);
+  });
+});
+
+describe('activityActionTime', () => {
+  it('prefers the tool result time over the assistant message time', () => {
+    expect(activityActionTime(200, 100)).toBe(200);
+  });
+
+  it('falls back to the assistant time when the tool has not answered yet', () => {
+    expect(activityActionTime(undefined, 100)).toBe(100);
+  });
+
+  it('ignores the live-stream placeholder and missing stamps', () => {
+    expect(activityActionTime(0, 0)).toBeUndefined();
+    expect(activityActionTime(undefined, undefined)).toBeUndefined();
+    expect(activityActionTime(0, 150)).toBe(150);
+  });
+});
+
+describe('formatActivityTime', () => {
+  it('always includes the date and seconds', () => {
+    const ts = new Date(2026, 11, 20, 22, 30, 15).getTime();
+    expect(formatActivityTime(ts)).toBe('20.12 22:30:15');
+  });
+
+  it('hides a missing stamp and the live-stream placeholder', () => {
+    expect(formatActivityTime(undefined)).toBeNull();
+    expect(formatActivityTime(0)).toBeNull();
   });
 });
 

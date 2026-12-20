@@ -98,6 +98,8 @@ export type ChatSession = {
    * Later changes to the model setting do not rewrite it.
    */
   fileProtocol: FileEditMode;
+  /** Local Y-m-d frozen when the first chat message of this session was sent. */
+  promptDate?: string;
   /** Actual model-call spend. Missing on chats saved before usage was recorded. */
   tokenUsage?: SessionTokenUsage;
 };
@@ -499,6 +501,7 @@ export type ArchivedChatOpen = {
   modelId: string | null;
   request: ModelRequestSettings;
   fileProtocol: FileEditMode;
+  promptDate?: string;
   pinnedSkillIds?: string[];
   conflictResolve?: boolean;
   explainDiff?: boolean;
@@ -535,6 +538,7 @@ export function openArchivedChatSession(snapshot: ArchivedChatOpen): string {
     request: cloneRequest(snapshot.request),
     title: snapshot.title.trim(),
     fileProtocol: snapshot.fileProtocol === 'line-patches' ? 'line-patches' : 'search-replace',
+    ...(snapshot.promptDate ? { promptDate: snapshot.promptDate } : {}),
     ...(snapshot.pinnedSkillIds?.length ? { pinnedSkillIds: [...snapshot.pinnedSkillIds] } : {}),
     ...(snapshot.conflictResolve ? { conflictResolve: true } : {}),
     ...(snapshot.explainDiff ? { explainDiff: true } : {}),
@@ -727,6 +731,7 @@ function normalizeSession(raw: unknown, mode: ChatMode, request: ModelRequestSet
   const dbClient = normalizeDbClient(session.dbClient);
   const automationScript = normalizeAutomationScript(session.automationScript);
   const fileProtocol: FileEditMode = session.fileProtocol === 'line-patches' ? 'line-patches' : 'search-replace';
+  const promptDate = normalizePromptDate(session.promptDate);
   const pinnedSkillIds = normalizePinnedSkillIds(session.pinnedSkillIds);
   const tokenUsage = normalizeSessionTokenUsage(session.tokenUsage);
   return {
@@ -748,6 +753,7 @@ function normalizeSession(raw: unknown, mode: ChatMode, request: ModelRequestSet
     request: sessionRequest,
     title,
     fileProtocol,
+    ...(promptDate ? { promptDate } : {}),
     ...(createdAt ? { createdAt } : {}),
     ...(pinnedSkillIds.length ? { pinnedSkillIds } : {}),
     ...(conflictResolve ? { conflictResolve: true } : {}),
@@ -865,6 +871,26 @@ function normalizeHttpClient(raw: unknown): HttpClientSession | null {
 
 export function readSessionFileProtocol(sessionId: string): FileEditMode {
   return sessionById(sessionId)?.fileProtocol === 'line-patches' ? 'line-patches' : 'search-replace';
+}
+
+export function readSessionPromptDate(sessionId: string): string | null {
+  return normalizePromptDate(sessionById(sessionId)?.promptDate) ?? null;
+}
+
+export function writeSessionPromptDate(sessionId: string, date: string): void {
+  const promptDate = normalizePromptDate(date);
+  if (!promptDate) return;
+  const sessions = get(chatSessions);
+  if (!sessions.some((session) => session.id === sessionId)) return;
+  chatSessions.update((items) =>
+    items.map((session) => (session.id === sessionId ? { ...session, promptDate } : session)),
+  );
+  touch();
+}
+
+function normalizePromptDate(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  return /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw : undefined;
 }
 
 function normalizePinnedSkillIds(raw: unknown): string[] {

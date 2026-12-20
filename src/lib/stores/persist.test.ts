@@ -55,6 +55,41 @@ describe('parseModelsSettings request pace', () => {
   });
 });
 
+describe('parseModelsSettings security', () => {
+  it('keeps enabled flags and lists, and drops an empty object', () => {
+    const parsed = parseModelsSettings({
+      version: 1,
+      models: [
+        byok({
+          security: {
+            confineToProject: true,
+            denyPaths: true,
+            denyPathGlobs: '/etc\n/home/secure/dir',
+            denyPrograms: true,
+            denyProgramsList: 'ssh',
+            denyUrls: true,
+            denyUrlGlobs: 'https://evil.example',
+          },
+        }),
+        byok({ id: 'plain', security: {} }),
+        byok({ id: 'junk', security: { confineToProject: 'yes' } }),
+      ],
+      activeModelId: null,
+    });
+    expect(parsed?.models.find((model) => model.id === 'qwen')?.security).toEqual({
+      confineToProject: true,
+      denyPaths: true,
+      denyPathGlobs: '/etc\n/home/secure/dir',
+      denyPrograms: true,
+      denyProgramsList: 'ssh',
+      denyUrls: true,
+      denyUrlGlobs: 'https://evil.example',
+    });
+    expect(parsed?.models.find((model) => model.id === 'plain')?.security).toBeUndefined();
+    expect(parsed?.models.find((model) => model.id === 'junk')?.security).toBeUndefined();
+  });
+});
+
 describe('parseModelsSettings fimSupport', () => {
   it('keeps the checkbox when it is on', () => {
     const parsed = parseModelsSettings({

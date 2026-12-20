@@ -78,6 +78,7 @@
     type ModeSwitchCounts,
   } from '../lib/agent/activity-groups';
   import type { AttachedFile, OpenFileRef, ProjectRuleSnippet } from '../lib/agent/system-prompt';
+  import { peekHostEnvironmentForPrompt } from '../lib/agent/host-environment';
   import { loadContextMdBlocks, selectRulesForContext } from '../lib/llm/project-rules';
   import {
     estimateChatContextBreakdown,
@@ -601,6 +602,16 @@
           ru: modelReplyLanguage(model) !== 'en',
           conflictResolve: conflictResolveSession,
           explainDiff: explainDiffSession,
+          hostEnvironment: peekHostEnvironmentForPrompt(
+            $chatMode,
+            $chatSessions.find((s) => s.id === $activeChatSessionId)?.promptDate,
+            {
+              conflictResolve: conflictResolveSession,
+              explainDiff: explainDiffSession,
+              httpClient: httpClientSession,
+              dbClient: dbClientSession,
+            },
+          ),
           codeIndexBlock: attachedIndexBlock(),
         })
       : { total: 0, sections: [], messages: { outgoing: 0, incoming: 0, total: 0 } };

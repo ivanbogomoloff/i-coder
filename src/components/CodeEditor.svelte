@@ -20,6 +20,7 @@
   import { parseGotoLineQuery } from '../lib/editor/goto-line';
   import { expandLiveTemplate } from '../lib/editor/live-templates';
   import { findWidget } from '../lib/editor/find-widget';
+  import { layoutIndependentKeymap } from '../lib/editor/layout-independent-keymap';
   import { physicalMod, physicalModHandlers } from '../lib/editor/physical-mod';
   import { langFor } from '../lib/editor/languages';
 import { frameworkPrefs } from '../lib/php/prefs';
@@ -1072,6 +1073,7 @@ import { frameworkPrefs } from '../lib/php/prefs';
               return true;
             },
           }),
+          layoutIndependentKeymap(),
           keymap.of([
             {
               key: 'Enter',

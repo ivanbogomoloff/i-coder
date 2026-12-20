@@ -560,7 +560,9 @@ const unnecessaryCodeChrome = EditorView.baseTheme({
   },
 });
 
-/** Thumb follows the editor theme. The global scrollbar color tracks the IDE chrome. */
+/** Thumb follows the editor theme. The global ::-webkit-scrollbar rules track the IDE chrome.
+ *  Do not set scrollbar-color: WebKit then ignores ::-webkit-scrollbar and Linux
+ *  native overlay bars paint above menus. */
 const SCROLLBAR_DARK = 'rgba(180, 188, 198, 0.6)';
 const SCROLLBAR_LIGHT = 'rgba(31, 35, 40, 0.4)';
 
@@ -570,12 +572,6 @@ const editorScrollbar = EditorView.baseTheme({
   },
   '&light .cm-scroller::-webkit-scrollbar-thumb': {
     backgroundColor: SCROLLBAR_LIGHT,
-  },
-  '&dark .cm-scroller': {
-    scrollbarColor: `${SCROLLBAR_DARK} transparent`,
-  },
-  '&light .cm-scroller': {
-    scrollbarColor: `${SCROLLBAR_LIGHT} transparent`,
   },
 });
 

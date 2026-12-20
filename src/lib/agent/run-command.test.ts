@@ -37,15 +37,22 @@ const runMock = vi.mocked(runAgentCommand);
 const pollMock = vi.mocked(pollAgentCommand);
 const cwdMock = vi.mocked(agentTerminalCwd);
 
-function ctxFor(mode: XmlExecContext['mode'], fs: object = { rootPath: '/tmp/proj' }): XmlExecContext {
+function ctxFor(
+  mode: XmlExecContext['mode'],
+  fs: object = { rootPath: '/tmp/proj' },
+  security?: XmlExecContext['security'],
+): XmlExecContext {
   return {
     fs: fs as XmlExecContext['fs'],
     mode,
     onFsChanged: async () => {},
     confirmDangerous: async () => true,
     sessionId: 'chat-1',
+    security,
   };
 }
+
+const confine = { confineToProject: true };
 
 describe('<run_command> parsing', () => {
   it('parses a plain command after the thought tag', () => {
@@ -326,7 +333,7 @@ describe('<run_command> execution gating', () => {
         { type: 'run_command', command: 'ls /root/x' },
         { type: 'run_command', command: 'pwd' },
       ],
-      ctxFor('terminal'),
+      ctxFor('terminal', { rootPath: '/tmp/proj' }, confine),
     );
     expect(runMock).not.toHaveBeenCalled();
     expect(results[0].content).toContain('<exit_code>1</exit_code>');
@@ -406,7 +413,10 @@ describe('<run_command> execution gating', () => {
     ['cat "/etc/hosts"'],
     ['cd'],
   ])('refuses %s before the PTY and answers with exit code 1', async (command) => {
-    const [result] = await executeXmlActions([{ type: 'run_command', command }], ctxFor('terminal'));
+    const [result] = await executeXmlActions(
+      [{ type: 'run_command', command }],
+      ctxFor('terminal', { rootPath: '/tmp/proj' }, confine),
+    );
     expect(runMock).not.toHaveBeenCalled();
     expect(result.content).toContain('<tool_response>');
     expect(result.content).toContain('<exit_code>1</exit_code>');
@@ -499,10 +509,25 @@ describe('<run_command> execution gating', () => {
   it('does not notify the fs listener when the command is refused before it runs', async () => {
     const onFsChanged = vi.fn(async () => {});
     await executeXmlActions([{ type: 'run_command', command: 'ls /root/x' }], {
-      ...ctxFor('terminal'),
+      ...ctxFor('terminal', { rootPath: '/tmp/proj' }, confine),
       onFsChanged,
     });
     expect(runMock).not.toHaveBeenCalled();
     expect(onFsChanged).not.toHaveBeenCalled();
+  });
+
+  it('runs a path outside the project when confineToProject is off', async () => {
+    await executeXmlActions([{ type: 'run_command', command: 'ls /tmp/app' }], ctxFor('terminal'));
+    expect(runMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses a denied program with exit code 1', async () => {
+    const [result] = await executeXmlActions(
+      [{ type: 'run_command', command: '/bin/ssh host' }],
+      ctxFor('terminal', { rootPath: '/tmp/proj' }, { denyPrograms: true, denyProgramsList: 'ssh' }),
+    );
+    expect(runMock).not.toHaveBeenCalled();
+    expect(result.content).toContain('<exit_code>1</exit_code>');
+    expect(result.content).toContain('ssh');
   });
 });

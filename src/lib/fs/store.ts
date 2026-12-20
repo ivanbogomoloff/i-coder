@@ -758,6 +758,7 @@ async function finishProjectOpen(token: number, projectKey: string): Promise<voi
   fsReady.set(true);
   startWorkspaceLsp();
   void import('../search/project-search').then((m) => m.reindexProjectSearch());
+  void import('../agent/host-environment').then((m) => m.refreshHostEnvironment());
 }
 
 async function activateLocalHandle(
@@ -1176,6 +1177,7 @@ async function createMemoryProjectNow(
   fsReady.set(true);
   startWorkspaceLsp();
   void import('../search/project-search').then((m) => m.reindexProjectSearch());
+  void import('../agent/host-environment').then((m) => m.refreshHostEnvironment());
 }
 
 /** Drop the open workspace from memory without writing IndexedDB (storage is about to be deleted). */

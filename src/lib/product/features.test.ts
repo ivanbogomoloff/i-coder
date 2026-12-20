@@ -27,6 +27,23 @@ describe('icoder model gate', () => {
     expect(result.activeModelId).toBe('icoder_lite_builtin');
   });
 
+  it('keeps reply language and security on a rebuilt built-in model', () => {
+    productFeatures.set({ ...initial, icoderModels: true });
+    const lite = {
+      ...createIcoderLiteBuiltinModel(),
+      replyLanguage: 'en' as const,
+      security: { confineToProject: true, denyPrograms: true, denyProgramsList: 'ssh' },
+    };
+    const result = ensureIcoderInModels([lite, byok], lite.id);
+    expect(result.models[0]?.replyLanguage).toBe('en');
+    expect(result.models[0]?.security).toEqual({
+      confineToProject: true,
+      denyPrograms: true,
+      denyProgramsList: 'ssh',
+    });
+    expect(result.models[1]?.security).toBeUndefined();
+  });
+
   it('drops built-in models when the product feature is off', () => {
     productFeatures.set({ ...initial, icoderModels: false });
     const lite = createIcoderLiteBuiltinModel();

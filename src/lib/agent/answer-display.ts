@@ -9,6 +9,8 @@ export type AnswerDisplayItem =
       kind: 'action';
       seg: Extract<DisplaySegment, { kind: 'action' }>;
       result?: ChatMessage;
+      /** `createdAt` of the assistant message that emitted this action. */
+      createdAt?: number;
       key: string;
     }
   | { kind: 'tool'; message: ChatMessage; key: string };
@@ -76,7 +78,7 @@ export function buildAnswerDisplayItems(
           items.push({ kind: 'text', body: seg.body, key, finalBody });
         } else if (seg.kind === 'action') {
           const result = claimToolResult(tools, used, seg.name, seg.path);
-          items.push({ kind: 'action', seg, result, key });
+          items.push({ kind: 'action', seg, result, createdAt: m.createdAt, key });
         }
         // skip done
       }

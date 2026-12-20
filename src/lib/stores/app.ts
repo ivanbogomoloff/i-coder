@@ -8,6 +8,8 @@ import {
   ICODER_LITE_BUILTIN_ID,
   ensureIcoderInModels,
   isIcoderBuiltin,
+  normalizeModelSecurity,
+  normalizeReplyLanguage,
 } from '../types';
 import { enabled } from '../product/features';
 import {
@@ -90,7 +92,20 @@ export function bindModelRetarget(fn: (fromId: string, toId: string | null) => v
 }
 
 export function upsertModel(model: LlmModel) {
-  if (isIcoderBuiltin(model)) return;
+  if (isIcoderBuiltin(model)) {
+    models.update((list) => {
+      const next = list.map((item) => {
+        if (item.id !== model.id && item.provider !== model.provider) return item;
+        const patched = { ...item, replyLanguage: normalizeReplyLanguage(model.replyLanguage) };
+        const security = normalizeModelSecurity(model.security);
+        if (security) patched.security = security;
+        else delete patched.security;
+        return patched;
+      });
+      return ensureIcoderInModels(next, get(activeModelId)).models;
+    });
+    return;
+  }
   models.update((list) => {
     const idx = list.findIndex((m) => m.id === model.id);
     if (idx === -1) {

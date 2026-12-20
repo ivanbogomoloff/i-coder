@@ -11,6 +11,40 @@ export const ACTIVITY_PREVIEW_WRAP_CHARS = 72;
 
 export type ActivityAction = Extract<DisplaySegment, { kind: 'action' }>;
 
+/** Positive finite wall time. `0` is the live-stream placeholder and is ignored. */
+export function validActivityTime(ts: number | undefined): ts is number {
+  return ts != null && Number.isFinite(ts) && ts > 0;
+}
+
+/** Tool result time wins: that is when the edit or command actually ran. */
+export function activityActionTime(
+  resultAt: number | undefined,
+  assistantAt: number | undefined,
+): number | undefined {
+  if (validActivityTime(resultAt)) return resultAt;
+  if (validActivityTime(assistantAt)) return assistantAt;
+  return undefined;
+}
+
+function pad2(n: number): string {
+  return n < 10 ? `0${n}` : String(n);
+}
+
+/** Always `DD.MM HH:MM:SS`, including today, so two runs in the same minute stay distinct. */
+export function formatActivityTime(ts: number | undefined): string | null {
+  if (!validActivityTime(ts)) return null;
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return null;
+  return `${pad2(d.getDate())}.${pad2(d.getMonth() + 1)} ${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
+}
+
+export function formatActivityTimeTitle(ts: number | undefined, localeTag: string): string {
+  if (!validActivityTime(ts)) return '';
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleString(localeTag);
+}
+
 export type DiffPreviewRow = {
   kind: 'add' | 'del' | 'ctx' | 'meta';
   text: string;

@@ -23,6 +23,7 @@ export type MenuItem =
 
 <script lang="ts">
   import { ChevronRight } from 'lucide-svelte';
+  import { portal } from '../lib/ui/portal';
   import { topLayer } from '../lib/ui/top-layer';
   let {
     open,
@@ -152,6 +153,7 @@ export type MenuItem =
     class="ctx ctx-root"
     class:stacked
     popover="manual"
+    use:portal
     use:topLayer
     bind:this={menuEl}
     style:left="{posX}px"

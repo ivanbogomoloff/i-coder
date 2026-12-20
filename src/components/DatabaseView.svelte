@@ -21,6 +21,7 @@
   import { alterStub, completionSchema, createStatementFromShow, createTableSql, describeTableDdl, dropSql, renameSql, selectSql, showCreateTableSql } from '../lib/db/sql';
   import { requestOpenChat } from '../lib/stores/chat-sessions';
   import type { ColumnInfo, DatabaseNode, DbEngine, ExecResult, IntrospectResult } from '../lib/db/types';
+  import { layoutIndependentKeymap } from '../lib/editor/layout-independent-keymap';
   import { normalizeEditorTheme, themeExtension } from '../lib/editor/themes';
   import { ui } from '../lib/stores/app';
   import type { ToastHandler } from '../lib/toast';
@@ -316,6 +317,7 @@
           drawSelection(),
           history(),
           bracketMatching(),
+          layoutIndependentKeymap(),
           keymap.of([
             {
               key: 'Mod-Enter',
@@ -426,6 +428,7 @@
               },
             ]),
           ),
+          layoutIndependentKeymap(),
           keymap.of([...closeBracketsKeymap, ...historyKeymap]),
           autocompletion(),
           closeBrackets(),

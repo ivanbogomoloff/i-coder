@@ -2,6 +2,7 @@
   import { Expand, Search, Shrink, Sparkles } from 'lucide-svelte';
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { t } from '../lib/i18n';
+  import { matchesPhysical } from '../lib/editor/physical-mod';
   import { revealEditorLine } from '../lib/editor/reveal';
   import {
     embeddingChunkCountStore,
@@ -263,7 +264,7 @@
   }
 
   function onGlobalKey(e: KeyboardEvent) {
-    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'p') {
+    if ((e.metaKey || e.ctrlKey) && matchesPhysical(e, 'KeyP')) {
       e.preventDefault();
       void focusSearch();
     }

@@ -26,6 +26,7 @@
   import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
   import { Compartment, EditorState } from '@codemirror/state';
   import { drawSelection, EditorView, keymap, lineNumbers } from '@codemirror/view';
+  import { layoutIndependentKeymap } from '../lib/editor/layout-independent-keymap';
   import { untrack } from 'svelte';
   import {
     cancelPlan,
@@ -389,6 +390,7 @@
           lineNumbers(),
           drawSelection(),
           history(),
+          layoutIndependentKeymap(),
           keymap.of([...defaultKeymap, ...historyKeymap]),
           markdown(),
           editableComp.of(EditorView.editable.of(!locked)),

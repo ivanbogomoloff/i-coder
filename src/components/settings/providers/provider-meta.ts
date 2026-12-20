@@ -1,7 +1,7 @@
 import { getDefaultLocale } from '../../../lib/product/features';
-import type { LlmModel, ProviderId } from '../../../lib/types';
+import { modelSecurityBadgeCount, type LlmModel, type ProviderId } from '../../../lib/types';
 
-export type ModelFormTab = 'main' | 'capabilities' | 'network';
+export type ModelFormTab = 'main' | 'capabilities' | 'network' | 'security';
 
 export type LocalGuideKind = 'ollama' | 'llamacpp';
 
@@ -26,6 +26,12 @@ export const MODEL_FORM_TABS: { id: ModelFormTab; label: string }[] = [
   { id: 'main', label: 'settings.models.tab.main' },
   { id: 'capabilities', label: 'settings.models.tab.capabilities' },
   { id: 'network', label: 'settings.models.tab.network' },
+  { id: 'security', label: 'settings.models.tab.security' },
+];
+
+export const BUILTIN_MODEL_FORM_TABS: { id: 'main' | 'security'; label: string }[] = [
+  { id: 'main', label: 'settings.models.tab.main' },
+  { id: 'security', label: 'settings.models.tab.security' },
 ];
 
 type ByokProviderId = 'openai' | 'ollama' | 'llamacpp' | 'anthropic' | 'gemini';
@@ -120,6 +126,7 @@ type BadgeModel = Pick<
   | 'requestPauseSeconds'
   | 'retryAttempts'
   | 'retryBackoffSeconds'
+  | 'security'
 >;
 
 /** How many non-default capability flags the «Параметры и агент» tab should badge. */
@@ -170,5 +177,6 @@ export function modelFormTabBadge(tab: ModelFormTab, model: BadgeModel): number 
   if (tab === 'main') return mainBadgeCount(model);
   if (tab === 'capabilities') return capabilitiesBadgeCount(model);
   if (tab === 'network') return networkBadgeCount(model);
+  if (tab === 'security') return modelSecurityBadgeCount(model.security);
   return 0;
 }

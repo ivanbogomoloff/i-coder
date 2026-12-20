@@ -1,5 +1,5 @@
 import { structuredPatch } from 'diff';
-import type { ChatMode, FileEditMode } from '../types';
+import type { ChatMode, FileEditMode, ModelSecurity } from '../types';
 import type { ProjectFs } from './tools';
 import { decodeXmlEntities, scanRunCommand } from './run-command-scan';
 import { callMcpTool } from '../mcp/client';
@@ -38,7 +38,7 @@ import {
   runAgentCommand,
   type AgentRunOutcome,
 } from '../terminal/agent-run';
-import { checkCommandPaths } from '../terminal/path-guard';
+import { checkFetchUrlSecurity, checkRunCommandSecurity } from '../terminal/model-security';
 import type { SearchHit } from '../search/types';
 import { conflictEditRejection } from '../git/merge/conflict-edit';
 import { executeSessionDbQuery } from '../db/agent-run';
@@ -805,6 +805,8 @@ export type XmlExecContext = {
     args: Record<string, unknown>,
     signal?: AbortSignal,
   ) => Promise<string>;
+  /** Restrictions of the model that started this run. Missing — no extra checks. */
+  security?: ModelSecurity;
 };
 
 function trackAgentWrite(ctx: XmlExecContext, record: () => void) {
@@ -1696,10 +1698,13 @@ export async function executeXmlActions(
           break;
         }
         case 'fetch_page_text': {
+          const blocked = checkFetchUrlSecurity(action.url, ctx.security);
           results.push({
             toolName: 'fetch_page_text',
             path: action.url,
-            content: await runFetchPageText(action.url, ctx.signal),
+            content: blocked
+              ? `Error (fetch_page_text): ${blocked}`
+              : await runFetchPageText(action.url, ctx.signal),
           });
           break;
         }
@@ -1785,9 +1790,9 @@ export async function executeXmlActions(
           if (!rootPath) {
             throw new Error('терминал доступен только для локальной папки проекта');
           }
-          // Before the PTY: a path outside the root never runs. The model gets the same tool_response shape.
+          // Before the PTY: a matching model restriction never runs. The model gets the same tool_response shape.
           const cwd = await agentTerminalCwd(rootPath);
-          const violation = checkCommandPaths(action.command, rootPath, cwd);
+          const violation = checkRunCommandSecurity(action.command, rootPath, cwd, ctx.security);
           if (violation) {
             results.push({
               toolName: 'run_command',

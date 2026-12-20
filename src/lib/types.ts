@@ -156,6 +156,26 @@ export interface LlmModel {
   retryAttempts?: number;
   /** Added to the pause on each retry. Delay = pause + backoff × attempt. */
   retryBackoffSeconds?: number;
+  /** Terminal and fetch restrictions. Missing or all flags off — the loop does not check. */
+  security?: ModelSecurity;
+}
+
+/** Per-model terminal and URL restrictions. Flags default to off. */
+export interface ModelSecurity {
+  /** Refuse `run_command` paths that leave the project root. */
+  confineToProject?: boolean;
+  /** Refuse `run_command` paths that match `denyPathGlobs`. */
+  denyPaths?: boolean;
+  /** One glob per line. A plain path covers that path and everything inside it. */
+  denyPathGlobs?: string;
+  /** Refuse `run_command` programs listed in `denyProgramsList`. */
+  denyPrograms?: boolean;
+  /** One program name per line (`ssh` also matches `/bin/ssh`). */
+  denyProgramsList?: string;
+  /** Refuse listed URLs in `run_command` and `fetch_page_text`. */
+  denyUrls?: boolean;
+  /** One URL or glob per line. */
+  denyUrlGlobs?: string;
 }
 
 /** File-edit protocol for a BYOK model and for a chat session. */
@@ -480,12 +500,44 @@ export function isIcoderBuiltin(m: Pick<LlmModel, 'id' | 'provider'>): boolean {
   );
 }
 
-function withStoredReplyLanguage(fresh: LlmModel, list: LlmModel[]): LlmModel {
-  const stored = list.find((model) => model.provider === fresh.provider);
-  if (stored?.replyLanguage === 'en' || stored?.replyLanguage === 'ru') {
-    return { ...fresh, replyLanguage: stored.replyLanguage };
+/** Drop empty security so a model with every flag off stays unset. */
+export function normalizeModelSecurity(raw: unknown): ModelSecurity | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const s = raw as Record<string, unknown>;
+  const next: ModelSecurity = {};
+  if (s.confineToProject === true) next.confineToProject = true;
+  if (s.denyPaths === true) next.denyPaths = true;
+  if (typeof s.denyPathGlobs === 'string' && s.denyPathGlobs.length > 0) next.denyPathGlobs = s.denyPathGlobs;
+  if (s.denyPrograms === true) next.denyPrograms = true;
+  if (typeof s.denyProgramsList === 'string' && s.denyProgramsList.length > 0) {
+    next.denyProgramsList = s.denyProgramsList;
   }
-  return fresh;
+  if (s.denyUrls === true) next.denyUrls = true;
+  if (typeof s.denyUrlGlobs === 'string' && s.denyUrlGlobs.length > 0) next.denyUrlGlobs = s.denyUrlGlobs;
+  return Object.keys(next).length > 0 ? next : undefined;
+}
+
+/** How many security checkboxes are on. */
+export function modelSecurityBadgeCount(security: ModelSecurity | undefined): number {
+  if (!security) return 0;
+  let count = 0;
+  if (security.confineToProject) count += 1;
+  if (security.denyPaths) count += 1;
+  if (security.denyPrograms) count += 1;
+  if (security.denyUrls) count += 1;
+  return count;
+}
+
+function withStoredBuiltinPrefs(fresh: LlmModel, list: LlmModel[]): LlmModel {
+  const stored = list.find((model) => model.provider === fresh.provider);
+  if (!stored) return fresh;
+  const next = { ...fresh };
+  if (stored.replyLanguage === 'en' || stored.replyLanguage === 'ru') {
+    next.replyLanguage = stored.replyLanguage;
+  }
+  const security = normalizeModelSecurity(stored.security);
+  if (security) next.security = security;
+  return next;
 }
 
 /** Reply language of a model. A missing value uses the build default. */
@@ -522,8 +574,8 @@ export function ensureIcoderInModels(
         (m.provider === 'icoder_pro' || m.id === ICODER_PRO_BUILTIN_ID),
     );
   const models = [
-    withStoredReplyLanguage(createIcoderLiteBuiltinModel(), list),
-    withStoredReplyLanguage(createIcoderProBuiltinModel(), list),
+    withStoredBuiltinPrefs(createIcoderLiteBuiltinModel(), list),
+    withStoredBuiltinPrefs(createIcoderProBuiltinModel(), list),
     ...rest,
   ];
   let nextActive = activeModelId;

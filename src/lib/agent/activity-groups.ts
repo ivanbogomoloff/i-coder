@@ -1,4 +1,5 @@
 import { tr } from '../i18n';
+import { activityActionTime } from '../chat/activity-bubble';
 import type { AnswerDisplayItem } from './answer-display';
 import type { DisplaySegment } from './display-segments';
 
@@ -72,6 +73,8 @@ export type ActivityBlock = {
   key: string;
   seg?: Extract<DisplaySegment, { kind: 'action' }>;
   result?: Extract<AnswerDisplayItem, { kind: 'action' }>['result'];
+  /** When the tool ran, or when the assistant emitted the action if there is no result yet. */
+  at?: number;
 };
 
 export type ActivityGroup = {
@@ -184,6 +187,7 @@ export function buildActivityGroups(items: AnswerDisplayItem[]): ActivityGroup[]
         key: item.key,
         seg: item.seg,
         result: item.result,
+        at: activityActionTime(item.result?.createdAt, item.createdAt),
       };
       buckets[kind].push(block);
       continue;
@@ -193,7 +197,11 @@ export function buildActivityGroups(items: AnswerDisplayItem[]): ActivityGroup[]
       if (name === 'browser_snapshot') continue;
       const kind = activityKind(name);
       if (!kind) continue;
-      const block: ActivityBlock = { key: item.key, result: item.message };
+      const block: ActivityBlock = {
+        key: item.key,
+        result: item.message,
+        at: activityActionTime(item.message.createdAt, undefined),
+      };
       buckets[kind].push(block);
     }
   }

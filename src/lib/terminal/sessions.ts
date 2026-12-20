@@ -6,7 +6,6 @@
 import { get, writable } from 'svelte/store';
 import { tr } from '../i18n';
 import { isDesktop } from '../platform/detect';
-import { ui } from '../stores/app';
 import { type TerminalApprovalRequest, addTerminalApproval } from './approvals';
 import {
   createTerminalInputGate,
@@ -188,7 +187,8 @@ export async function openTerminal(opts: {
   runtime = created;
   runtimes.set(id, created);
   terminalTabs.update((tabs) => [...tabs, tab]);
-  activeTerminalId.set(id);
+  // Agent PTYs must not steal a tab the user already selected.
+  if (opts.kind !== 'agent' || !get(activeTerminalId)) activeTerminalId.set(id);
   return id;
 }
 
@@ -400,7 +400,7 @@ export function attachTerminal(
 
 /**
  * Returns the agent session for `cwd`, creating it on first use. Agent commands run in the
- * background: a hidden panel stays hidden. When the panel is already visible, the agent tab is selected.
+ * background: a hidden panel stays hidden, and a tab the user already selected stays selected.
  */
 /** Existing agent PTY for this folder. Does not open a terminal. */
 export function findAgentTerminalId(cwd: string): string | null {
@@ -411,7 +411,7 @@ export function findAgentTerminalId(cwd: string): string | null {
 export async function ensureAgentTerminal(cwd: string): Promise<string> {
   const existing = findAgentTerminalId(cwd);
   const id = existing ? existing : await openTerminal({ kind: 'agent', cwd, title: tr('modules.terminal.agent') });
-  if (get(ui).terminalVisible) activeTerminalId.set(id);
+  if (!get(activeTerminalId)) activeTerminalId.set(id);
   return id;
 }
 

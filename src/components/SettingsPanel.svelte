@@ -23,11 +23,11 @@
     icoderTariff,
     isIcoderBuiltin,
     isIcoderFamily,
+    normalizeModelSecurity,
     normalizeReplyLanguage,
     providerSupportsExtras,
     type LlmModel,
     type ProviderId,
-    type ReplyLanguage,
     type UiState,
   } from '../lib/types';
   import {
@@ -59,10 +59,11 @@
     LlmHttpError,
     type ProviderModelInfo,
   } from '../lib/llm/client';
-  import { Check, ChevronDown, Copy, Pencil, Trash2, Plus } from 'lucide-svelte';
+  import { Check, ChevronDown, Copy, Pencil, Settings, Trash2, Plus } from 'lucide-svelte';
   import Dialog from './Dialog.svelte';
   import SettingsSelect from './SettingsSelect.svelte';
   import ModelFormContent from './settings/providers/ModelFormContent.svelte';
+  import BuiltinModelForm from './settings/providers/BuiltinModelForm.svelte';
   import type { ModelFormTab } from './settings/providers/provider-meta';
   import { settingsFocusEpoch, settingsSection } from '../lib/fs/editor';
   import { authState, signOut } from '../lib/stores/auth';
@@ -203,6 +204,7 @@
   let editing = $state<LlmModel | null>(null);
   let formOpen = $state(false);
   let modelFormTab = $state<ModelFormTab>('main');
+  let builtinFormTab = $state<'main' | 'security'>('main');
   let status = $state('');
   let statusIsError = $state(false);
 
@@ -363,6 +365,17 @@
     catalogFilter = '';
   }
 
+  function startBuiltinEdit(m: LlmModel) {
+    editing = {
+      ...m,
+      replyLanguage: normalizeReplyLanguage(m.replyLanguage),
+      security: m.security ? { ...m.security } : undefined,
+    };
+    formOpen = true;
+    builtinFormTab = 'main';
+    setStatus('');
+  }
+
   function startEdit(m: LlmModel) {
     if (isIcoderBuiltin(m)) return;
     editing = {
@@ -480,6 +493,16 @@
     }
   }
 
+  function onSaveBuiltin() {
+    if (!editing || !isIcoderBuiltin(editing)) return;
+    upsertModel({
+      ...editing,
+      replyLanguage: normalizeReplyLanguage(editing.replyLanguage),
+      security: normalizeModelSecurity(editing.security),
+    });
+    closeModelForm();
+  }
+
   function onSave() {
     if (!editing || isIcoderBuiltin(editing)) return;
     const modelId = editing.modelId.trim();
@@ -513,6 +536,7 @@
       payload: providerSupportsExtras(editing.provider) ? editing.payload : undefined,
       folderId: undefined,
       replyLanguage: normalizeReplyLanguage(editing.replyLanguage),
+      security: normalizeModelSecurity(editing.security),
       requestPauseSeconds: paceSeconds(editing.requestPauseSeconds, 300),
       retryAttempts: paceSeconds(editing.retryAttempts, 10),
       retryBackoffSeconds: paceSeconds(editing.retryBackoffSeconds, 300),
@@ -941,17 +965,15 @@
           {/if}
         </div>
         {#if isIcoderBuiltin(m)}
-          <div class="builtin-lang">
-            <SettingsSelect
-              label={$t('settings.models.replyLanguage')}
-              value={normalizeReplyLanguage(m.replyLanguage)}
-              options={[
-                { id: 'ru', label: $t('settings.models.replyLanguage.ru') },
-                { id: 'en', label: $t('settings.models.replyLanguage.en') },
-              ]}
-              inline
-              onChange={(id: ReplyLanguage) => upsertModel({ ...m, replyLanguage: id })}
-            />
+          <div class="row-actions">
+            <button
+              class="btn btn-ghost btn-sm"
+              type="button"
+              onclick={() => startBuiltinEdit(m)}
+              aria-label={$t('settings.models.configure')}
+            >
+              <Settings size={14} />
+            </button>
           </div>
         {:else}
           <div class="row-actions">
@@ -1051,10 +1073,23 @@
 <Dialog
   open={formOpen && !!editing}
   wide
-  title={editing && $models.some((m) => m.id === editing?.id) ? $t('settings.models.editTitle') : $t('settings.models.newTitle')}
+  title={
+    editing && isIcoderBuiltin(editing)
+      ? $t('settings.models.builtinTitle')
+      : editing && $models.some((m) => m.id === editing?.id)
+        ? $t('settings.models.editTitle')
+        : $t('settings.models.newTitle')
+  }
   onClose={closeModelForm}
 >
-  {#if editing}
+  {#if editing && isIcoderBuiltin(editing)}
+    <BuiltinModelForm
+      bind:model={editing}
+      bind:tab={builtinFormTab}
+      onSave={onSaveBuiltin}
+      onCancel={closeModelForm}
+    />
+  {:else if editing}
     <ModelFormContent
       bind:model={editing}
       bind:tab={modelFormTab}
@@ -1314,10 +1349,6 @@
   .empty {
     color: var(--fg-muted);
     justify-content: center !important;
-  }
-
-  .builtin-lang {
-    flex: 0 0 11rem;
   }
 
   .row-actions {

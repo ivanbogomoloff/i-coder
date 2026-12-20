@@ -6,6 +6,7 @@ import {
   type OpenFileRef,
   type SystemPromptSectionId,
 } from '../agent/system-prompt';
+import type { HostEnvironmentPrompt } from '../agent/host-environment';
 import type { FsNode } from '../fs/workspace';
 import type { AnyWorkspaceFs } from '../fs/store';
 import { isPathSendable, prepareContextFile, type PrepareContextResult } from './context-filter';
@@ -258,6 +259,8 @@ export type ChatContextEstimateOpts = {
   explainDiff?: boolean;
   /** Preview attached to the current request. Counted once; not part of message history. */
   codeIndexBlock?: string;
+  /** Desktop host snapshot already included in the system prompt. */
+  hostEnvironment?: HostEnvironmentPrompt | null;
 };
 
 export type ContextBreakdownItem = {
@@ -314,6 +317,7 @@ export function estimateChatContextBreakdown(opts: ChatContextEstimateOpts): Con
     ru: opts.ru,
     conflictResolve: opts.conflictResolve,
     explainDiff: opts.explainDiff,
+    hostEnvironment: opts.hostEnvironment,
   };
 
   const merged = new Map<

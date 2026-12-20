@@ -78,6 +78,7 @@ import {
   trimModelMessagesOldest,
 } from './context-budget';
 import { estimateEmptyContextTokens } from './empty-context';
+import { hostEnvironmentForPrompt, type HostEnvironmentPrompt } from './host-environment';
 import {
   activeSpecialistMode,
   attachModeProtocol,
@@ -1202,6 +1203,8 @@ function publishEmptyContextPrefix(
   mcpTools = false,
   mcpCatalog = '',
   terminalAvailable = true,
+  hostEnvironment: HostEnvironmentPrompt | null = null,
+  terminalSecurity: LlmModel['security'] = undefined,
 ) {
   if (!isIcoderFamily(model.provider)) {
     setCachedPrefixTokens(0);
@@ -1226,6 +1229,8 @@ function publishEmptyContextPrefix(
       mcpTools,
       mcpCatalog,
       terminalAvailable,
+      hostEnvironment,
+      terminalSecurity: model.security,
       workspaceName: fs.name,
       rootPath: workspaceRootPath(fs),
       projectStructure: formatProjectStructure(get(treeStore), {
@@ -1327,6 +1332,7 @@ function buildPromptOpts(
     openFiles: selective.openFiles,
     projectRules,
     ru,
+    terminalSecurity: model.security,
   };
 }
 
@@ -2010,6 +2016,13 @@ async function runAgentLoop(opts: {
       }
     }
     if (opts.signal.aborted) return;
+    const hostEnvironment = await hostEnvironmentForPrompt(sessionId, mode, {
+      conflictResolve,
+      explainDiff,
+      httpClient,
+      dbClient,
+    });
+    if (opts.signal.aborted) return;
     let previousWasSwitch = false;
     let consecutiveSwitchRefusals = 0;
     const refusedModes = new Set<PublicAgentMode>();
@@ -2027,6 +2040,8 @@ async function runAgentLoop(opts: {
         webTools: webToolsEnabled(),
         mcpTools: mcpToolsOn,
         terminalAvailable,
+        hostEnvironment,
+        terminalSecurity: model.security,
       }) +
       (readSessionReview(sessionId) ? `\n\n${REVIEW_THREAD_SYSTEM_NOTE}` : '') +
       (opts.markPlanComplete
@@ -2049,6 +2064,7 @@ async function runAgentLoop(opts: {
               mcpCatalog: mcpSuffix,
               terminalAvailable,
               ru,
+              terminalSecurity: model.security,
             }),
           );
       return attachStackHints(
@@ -2214,6 +2230,8 @@ async function runAgentLoop(opts: {
         mcpToolsOn,
         orchestrated ? '' : mcpSuffix,
         terminalAvailable,
+        hostEnvironment,
+        model.security,
       );
 
       logLlmRequest({
@@ -2457,6 +2475,7 @@ async function runAgentLoop(opts: {
           automationScript,
           signal: runSignal(),
           agentTurnId,
+          security: model.security,
           onToolStatus: (line) => publishRun(sessionId, { toolLine: line }, signal),
         });
         askFeedback.push(...appendToolFeedback(sessionId, askResults, agentTurnId));
@@ -2600,6 +2619,7 @@ async function runAgentLoop(opts: {
             fileProtocol,
             signal: runSignal(),
             agentTurnId,
+            security: model.security,
             onToolStatus: (line) => publishRun(sessionId, { toolLine: line }, opts.signal),
             beforeExplore:
               mode === 'plan'
