@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { tick } from 'svelte';
+  import { get } from 'svelte/store';
   import { createSelect, createTabs, melt } from '@melt-ui/svelte';
   import {
     models,
@@ -62,7 +64,7 @@
   import SettingsSelect from './SettingsSelect.svelte';
   import ModelFormContent from './settings/providers/ModelFormContent.svelte';
   import type { ModelFormTab } from './settings/providers/provider-meta';
-  import { settingsSection } from '../lib/fs/editor';
+  import { settingsFocusEpoch, settingsSection } from '../lib/fs/editor';
   import { authState, signOut } from '../lib/stores/auth';
   import ProjectEmbeddingSettings from './ProjectEmbeddingSettings.svelte';
   import ProjectAutocompleteSettings from './ProjectAutocompleteSettings.svelte';
@@ -96,6 +98,7 @@
     { id: 'right', label: $t('settings.appearance.section.right') },
   ]);
   let appearanceSection = $state<AppearanceSection>('ide');
+  let panelEl = $state<HTMLDivElement | undefined>();
 
   const LOCALE_OPTIONS: { id: AppLocale; label: string }[] = [
     { id: 'en', label: 'English' },
@@ -159,6 +162,35 @@
   /** File tree «Автоматизация → Создать» opens the project tab on this subsection. */
   $effect(() => {
     if ($automationFormRequest) projectSection = 'automation';
+  });
+
+  function focusActiveSettingsTab() {
+    const tab =
+      panelEl?.querySelector<HTMLElement>('.settings-tab[data-state="active"]') ??
+      panelEl?.querySelector<HTMLElement>('.settings-tab');
+    tab?.focus();
+  }
+
+  /** After settings open, take focus from the header menu once the editor is shown. */
+  $effect(() => {
+    const epoch = $settingsFocusEpoch;
+    if (epoch === 0 || !get(ui).editorVisible) return;
+    let cancelled = false;
+    void (async () => {
+      await tick();
+      for (let i = 0; i < 12 && document.querySelector('.settings-menu, .brand-menu'); i++) {
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      }
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      if (cancelled) return;
+      focusActiveSettingsTab();
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      if (cancelled) return;
+      if (!panelEl?.contains(document.activeElement)) focusActiveSettingsTab();
+    })();
+    return () => {
+      cancelled = true;
+    };
   });
 
   /** Framework toast opens the project tab on this subsection, then forgets the request. */
@@ -590,7 +622,7 @@
   }
 </script>
 
-<div class="panel" use:melt={$tabsRoot}>
+<div class="panel" bind:this={panelEl} use:melt={$tabsRoot}>
   <div class="settings-tabs" use:melt={$tabsList}>
     <button type="button" class="settings-tab" use:melt={$tabsTrigger('appearance')}>
       {$t('settings.tab.appearance')}
@@ -1066,7 +1098,8 @@
 
   .panel {
     padding: 1.25rem 1.5rem 2rem;
-    width: 100%;
+    width: max-content;
+    min-width: 100%;
     box-sizing: border-box;
   }
 
@@ -1092,6 +1125,7 @@
 
   .settings-tabs {
     display: flex;
+    flex-wrap: nowrap;
     gap: 0.25rem;
     margin: 0 0 1.25rem;
     border-bottom: 1px solid var(--border);
@@ -1109,6 +1143,8 @@
     font-weight: 550;
     color: var(--fg-muted);
     cursor: pointer;
+    flex-shrink: 0;
+    white-space: nowrap;
   }
 
   .settings-tab:hover {
@@ -1152,6 +1188,7 @@
 
   .code-tab {
     display: flex;
+    flex-wrap: nowrap;
     gap: 1.25rem;
     align-items: flex-start;
   }
@@ -1176,6 +1213,7 @@
     font: inherit;
     padding: 0.4rem 0.6rem;
     text-align: left;
+    white-space: nowrap;
   }
 
   .code-subnav-item:hover {
@@ -1189,8 +1227,8 @@
   }
 
   .code-subpanel {
-    flex: 1;
-    min-width: 0;
+    flex: 1 0 auto;
+    min-width: max-content;
   }
 
   .check-row {

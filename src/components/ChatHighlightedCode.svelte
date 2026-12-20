@@ -35,7 +35,6 @@
         fontSize: '12.5px',
         '--editor-font-size': '12.5px',
         '--editor-line-height': '19px',
-        background: 'transparent',
       },
       '.cm-scroller': {
         overflowX: 'hidden',
@@ -78,9 +77,5 @@
 <style>
   .chat-activity-cm {
     min-width: 0;
-  }
-
-  .chat-activity-cm :global(.cm-editor) {
-    background: transparent;
   }
 </style>

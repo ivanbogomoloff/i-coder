@@ -5,6 +5,8 @@
     ACTIVITY_PREVIEW_LINES,
     type DiffPreviewRow,
   } from '../lib/chat/activity-bubble';
+  import { editorThemeChrome, normalizeEditorTheme } from '../lib/editor/themes';
+  import { ui } from '../lib/stores/app';
   import ChatHighlightedCode from './ChatHighlightedCode.svelte';
 
   let {
@@ -53,6 +55,7 @@
     if (expanded) return output;
     return output.split('\n').slice(0, Math.max(2, ACTIVITY_PREVIEW_LINES - 2)).join('\n');
   });
+  const editorChrome = $derived(editorThemeChrome(normalizeEditorTheme($ui.editorTheme)));
 </script>
 
 <article class="activity-bubble" class:expanded>
@@ -95,7 +98,15 @@
       {/if}
     </span>
   </header>
-  <div class="bubble-body" class:clipped={canExpand && !expanded}>
+  <div
+    class="bubble-body"
+    class:clipped={canExpand && !expanded}
+    style:background={editorChrome.background}
+    style:color={editorChrome.foreground}
+    style:--bubble-editor-bg={editorChrome.background}
+    style:--bubble-editor-fg={editorChrome.foreground}
+    style:--bubble-editor-muted={editorChrome.muted}
+  >
     {#if diffRows.length}
       <div class="bubble-diff" aria-label={title}>
         {#each shownRows as row, i (`${row.kind}:${row.line ?? i}:${row.text}`)}
@@ -233,6 +244,8 @@
 
   .bubble-body {
     min-width: 0;
+    background: var(--bubble-editor-bg, var(--bg));
+    color: var(--bubble-editor-fg, var(--fg));
   }
 
   .bubble-body.clipped {
@@ -243,7 +256,7 @@
   .bubble-status {
     margin: 0;
     padding: 0.25rem 0.55rem 0;
-    color: var(--fg-muted);
+    color: var(--bubble-editor-muted, var(--fg-muted));
     font-size: 0.78rem;
   }
 
@@ -269,16 +282,17 @@
   }
 
   .diff-row[data-kind='meta'] {
-    color: var(--fg-muted);
+    color: var(--bubble-editor-muted, var(--fg-muted));
   }
 
   .diff-no,
   .diff-mark {
-    color: var(--fg-muted);
+    color: var(--bubble-editor-muted, var(--fg-muted));
     text-align: right;
   }
 
   .diff-text {
+    color: var(--bubble-editor-fg, var(--fg));
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
@@ -286,8 +300,8 @@
   .bubble-output {
     margin: 0;
     padding: 0.35rem 0.55rem 0.45rem;
-    border-top: 1px solid var(--border);
-    color: var(--fg-muted);
+    border-top: 1px solid color-mix(in srgb, var(--bubble-editor-fg, var(--fg)) 18%, transparent);
+    color: var(--bubble-editor-muted, var(--fg-muted));
     font-family: var(--font-mono);
     font-size: 0.72rem;
     line-height: 1.4;

@@ -136,6 +136,9 @@ export type SettingsSection = 'appearance' | 'code' | 'models' | 'project' | 'ot
 /** Active section inside the settings panel (Melt tabs value). */
 export const settingsSection = writable<SettingsSection>('appearance');
 
+/** Bumped when settings open so the panel can take keyboard focus. */
+export const settingsFocusEpoch = writable(0);
+
 export function isSettingsTab(path: string | null | undefined): boolean {
   return path === SETTINGS_TAB;
 }
@@ -499,12 +502,8 @@ export function removeLegacyPlanTab() {
 
 export function openSettingsTab(section: SettingsSection = 'appearance') {
   settingsSection.set(section);
-  ui.update((u) => ({
-    ...u,
-    activeTab: SETTINGS_TAB,
-    openTabs: u.openTabs.includes(SETTINGS_TAB) ? u.openTabs : [...u.openTabs, SETTINGS_TAB],
-    focusedPane: 'main',
-  }));
+  openMainVirtual(SETTINGS_TAB);
+  settingsFocusEpoch.update((n) => n + 1);
 }
 
 /** Open (or focus) the folder browser tab for a project-relative directory. */

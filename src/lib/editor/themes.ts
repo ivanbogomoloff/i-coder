@@ -73,6 +73,36 @@ export function isLightEditorTheme(id: EditorThemeId): boolean {
   return EDITOR_THEME_OPTIONS.find((o) => o.id === id)?.light === true;
 }
 
+/** Background and text of the selected editor theme, for chat surfaces that sit on that theme. */
+export type EditorThemeChrome = {
+  background: string;
+  foreground: string;
+  muted: string;
+};
+
+const CUSTOM_EDITOR_THEME_CHROME: Partial<Record<EditorThemeId, EditorThemeChrome>> = {
+  'github-light': { background: '#ffffff', foreground: '#24292e', muted: '#6e7781' },
+  'github-dark': { background: '#0d1117', foreground: '#c9d1d9', muted: '#8b949e' },
+  'github-dark-dimmed': { background: '#22272e', foreground: '#adbac7', muted: '#768390' },
+  'purple-icoder': { background: '#0f0820', foreground: '#f3e8ff', muted: '#7c6a93' },
+};
+
+const LIGHT_EDITOR_THEME_CHROME: EditorThemeChrome = {
+  background: '#ffffff',
+  foreground: '#24292e',
+  muted: '#656d76',
+};
+
+const DARK_EDITOR_THEME_CHROME: EditorThemeChrome = {
+  background: '#0d1117',
+  foreground: '#c9d1d9',
+  muted: '#8b949e',
+};
+
+export function editorThemeChrome(id: EditorThemeId): EditorThemeChrome {
+  return CUSTOM_EDITOR_THEME_CHROME[id] ?? (isLightEditorTheme(id) ? LIGHT_EDITOR_THEME_CHROME : DARK_EDITOR_THEME_CHROME);
+}
+
 const FONT = 'var(--editor-font, var(--font-mono))';
 const FONT_SIZE = 'var(--editor-font-size, 13.5px)';
 const LINE_HEIGHT = 'var(--editor-line-height, 21px)';
