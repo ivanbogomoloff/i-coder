@@ -281,28 +281,31 @@ export function createTerminalView(el: HTMLElement, handlers: TerminalViewHandle
     mode = 'canvas';
     renderer = canvas;
   };
-  if (prefersTerminalWebgl(probeGlRenderer())) {
-    let lost = false;
-    const onLost = () => {
-      if (disposed || lost) return;
-      lost = true;
-      useCanvas();
-      console.info('terminal renderer', mode);
-    };
-    try {
-      const attached = attachTerminalWebgl(term, new WebglAddon(), onLost);
-      if (!lost && attached) {
-        renderer = attached;
-        mode = 'webgl';
-      } else if (!lost) {
+  // Linux/WebKitGTK: stock DOM renderer. WebGL there lags keystroke paint.
+  if (!isLinuxPlatform()) {
+    if (prefersTerminalWebgl(probeGlRenderer())) {
+      let lost = false;
+      const onLost = () => {
+        if (disposed || lost) return;
+        lost = true;
         useCanvas();
+        console.info('terminal renderer', mode);
+      };
+      try {
+        const attached = attachTerminalWebgl(term, new WebglAddon(), onLost);
+        if (!lost && attached) {
+          renderer = attached;
+          mode = 'webgl';
+        } else if (!lost) {
+          useCanvas();
+        }
+      } catch (error) {
+        console.warn('terminal webgl', error);
+        if (!lost) useCanvas();
       }
-    } catch (error) {
-      console.warn('terminal webgl', error);
-      if (!lost) useCanvas();
+    } else {
+      useCanvas();
     }
-  } else {
-    useCanvas();
   }
   console.info('terminal renderer', mode);
 

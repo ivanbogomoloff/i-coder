@@ -33,4 +33,12 @@ describe('terminal renderer choice', () => {
     expect(glRendererName(probe(undefined, false))).toBe('');
     expect(glRendererName(probe(12))).toBe('');
   });
+
+  it('keeps the DOM renderer on Linux even when WebKitGTK hides the GPU name', () => {
+    expect(prefersTerminalWebgl(null, true)).toBe(false);
+    expect(prefersTerminalWebgl('', true)).toBe(false);
+    expect(prefersTerminalWebgl('Apple GPU', true)).toBe(false);
+    expect(prefersTerminalWebgl('NVIDIA GeForce', true)).toBe(false);
+    expect(prefersTerminalWebgl('llvmpipe (LLVM 15, 256 bits)', true)).toBe(false);
+  });
 });

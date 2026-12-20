@@ -2,6 +2,10 @@
  * Software GL draws every glyph on the CPU twice (WebGL on top of llvmpipe).
  * The canvas renderer is cheaper there. An empty string means the debug
  * extension is hidden but a context exists, so WebGL is still worth trying.
+ *
+ * On Linux the desktop webview is WebKitGTK. It masks the renderer name
+ * (often "Apple GPU"), and xterm's WebGL path there paints keystrokes late,
+ * including on hybrid GPUs. The stock DOM renderer stays in place.
  */
 const SOFTWARE_GL_RENDERER = /llvmpipe|softpipe|swrast|swiftshader|software/i;
 
@@ -19,8 +23,9 @@ export function glRendererName(gl: GlRendererProbe | null): string | null {
   return typeof value === 'string' ? value : '';
 }
 
-/** WebGL only when a real GPU is behind the context. */
-export function prefersTerminalWebgl(renderer: string | null): boolean {
+/** WebGL only when a real GPU is behind the context. Linux keeps the DOM renderer. */
+export function prefersTerminalWebgl(renderer: string | null, linux = false): boolean {
+  if (linux) return false;
   if (renderer == null) return false;
   return !SOFTWARE_GL_RENDERER.test(renderer);
 }
