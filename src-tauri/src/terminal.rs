@@ -54,6 +54,9 @@ const OSC_BEL: char = '\u{7}';
 const SHELL_EXITED: &str = "Shell exited before the command finished.";
 /// Неинтерактивная проверка синтаксиса до записи в PTY.
 const SYNTAX_CHECK_TIMEOUT: Duration = Duration::from_secs(3);
+/// PowerShell на холодном старте дольше bash, особенно Windows PowerShell 5.1.
+#[cfg(windows)]
+const POWERSHELL_SYNTAX_TIMEOUT: Duration = Duration::from_secs(8);
 
 pub struct Session {
     cwd: PathBuf,
@@ -73,6 +76,10 @@ pub struct Session {
     marker_hook: AtomicBool,
     /// Маркер C (конец эха) ожидается: zsh, fish и bash 4.4+.
     expects_c: AtomicBool,
+    /// Интерактивный fish: многострочный скрипт оборачивается в `begin`/`end`, не в `{ }`.
+    fish_shell: AtomicBool,
+    /// PowerShell: многострочный скрипт оборачивается в `. { }`, маркер без хука — не POSIX printf.
+    powershell_shell: AtomicBool,
     /// Оболочка сеанса уже завершилась. Следующую команду в этот PTY не пишем.
     shell_gone: AtomicBool,
     /// Nonce внутри OSC-маркеров этого сеанса. Пустой у пользовательского терминала.
@@ -166,7 +173,7 @@ pub struct AgentRunResult {
 
 /// Код отказа: команда не запущена.
 const EXIT_REFUSED: i32 = 1;
-/// Синтаксис не прошёл `bash -n`: команда не запускалась.
+/// Синтаксис не прошёл проверку хоста (`bash -n` или PowerShell parser): команда не запускалась.
 const EXIT_SYNTAX: i32 = 2;
 /// Код остановки пользователем (как у процесса, завершённого SIGINT).
 const EXIT_CANCELLED: i32 = 130;
@@ -204,13 +211,27 @@ fn unparsed_failed(cwd: String) -> AgentRunResult {
     }
 }
 
-fn syntax_failed(bash_stderr: &str, cwd: String) -> AgentRunResult {
-    let detail = bash_stderr.trim();
+fn syntax_check_label() -> &'static str {
+    #[cfg(windows)]
+    {
+        "PowerShell parser"
+    }
+    #[cfg(not(windows))]
+    {
+        "bash -n"
+    }
+}
+
+fn syntax_failed(detail_stderr: &str, cwd: String) -> AgentRunResult {
+    let detail = detail_stderr.trim();
+    let label = syntax_check_label();
     let stderr = if detail.is_empty() {
-        "Syntax check failed (bash -n). The command was not run. Fix the command and send a corrected <run_command>. Do not retry the same text.".to_string()
+        format!(
+            "Syntax check failed ({label}). The command was not run. Fix the command and send a corrected <run_command>. Do not retry the same text."
+        )
     } else {
         format!(
-            "Syntax check failed (bash -n). The command was not run. Fix the command and send a corrected <run_command>. Do not retry the same text.\n{detail}"
+            "Syntax check failed ({label}). The command was not run. Fix the command and send a corrected <run_command>. Do not retry the same text.\n{detail}"
         )
     };
     AgentRunResult {
@@ -225,6 +246,7 @@ fn syntax_failed(bash_stderr: &str, cwd: String) -> AgentRunResult {
     }
 }
 
+#[cfg(not(windows))]
 fn bash_for_syntax_check() -> Option<&'static str> {
     for path in ["/bin/bash", "/usr/bin/bash"] {
         if Path::new(path).is_file() {
@@ -234,18 +256,7 @@ fn bash_for_syntax_check() -> Option<&'static str> {
     None
 }
 
-/// `None` — синтаксис ок или проверку пропускаем (нет bash / не удалось запустить / таймаут).
-/// `Some(stderr)` — bash -n вернул ошибку; команду в PTY не пишем.
-fn syntax_check_stderr(command: &str) -> Option<String> {
-    let bash = bash_for_syntax_check()?;
-    let mut child = ProcessCommand::new(bash)
-        .args(["--noprofile", "--norc", "-n", "-c", command])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .ok()?;
-
+fn wait_syntax_child(mut child: std::process::Child, timeout: Duration) -> Option<String> {
     let started = Instant::now();
     loop {
         match child.try_wait() {
@@ -260,7 +271,7 @@ fn syntax_check_stderr(command: &str) -> Option<String> {
                 return Some(err);
             }
             Ok(None) => {
-                if started.elapsed() >= SYNTAX_CHECK_TIMEOUT {
+                if started.elapsed() >= timeout {
                     let _ = child.kill();
                     let _ = child.wait();
                     return None;
@@ -270,6 +281,53 @@ fn syntax_check_stderr(command: &str) -> Option<String> {
             Err(_) => return None,
         }
     }
+}
+
+/// `None` — синтаксис ок или проверку пропускаем (нет оболочки / не удалось запустить / таймаут).
+/// `Some(stderr)` — проверка вернула ошибку; команду в PTY не пишем.
+fn syntax_check_stderr(command: &str) -> Option<String> {
+    #[cfg(windows)]
+    {
+        return powershell_syntax_check_stderr(command);
+    }
+    #[cfg(not(windows))]
+    {
+        let bash = bash_for_syntax_check()?;
+        let child = ProcessCommand::new(bash)
+            .args(["--noprofile", "--norc", "-n", "-c", command])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .ok()?;
+        wait_syntax_child(child, SYNTAX_CHECK_TIMEOUT)
+    }
+}
+
+#[cfg(windows)]
+fn powershell_syntax_check_stderr(command: &str) -> Option<String> {
+    let shell = default_shell();
+    let script = "$c = $env:ICODER_SYNTAX_CMD; $e = $null; [void][System.Management.Automation.Language.Parser]::ParseInput($c, [ref]$null, [ref]$e); if ($e -and $e.Count -gt 0) { $e | ForEach-Object { $_.Message }; exit 1 }";
+    let mut cmd = ProcessCommand::new(&shell);
+    cmd.args([
+        "-NoLogo",
+        "-NoProfile",
+        "-NonInteractive",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-Command",
+        script,
+    ])
+    .env("ICODER_SYNTAX_CMD", command)
+    .stdin(Stdio::null())
+    .stdout(Stdio::null())
+    .stderr(Stdio::piped());
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let child = cmd.spawn().ok()?;
+    wait_syntax_child(child, POWERSHELL_SYNTAX_TIMEOUT)
 }
 
 fn lock<T>(m: &Mutex<T>) -> Result<MutexGuard<'_, T>, String> {
@@ -295,7 +353,7 @@ fn find_session(state: &TerminalState, id: &str) -> Result<Arc<Session>, String>
 pub(crate) fn default_shell() -> String {
     #[cfg(windows)]
     {
-        std::env::var("COMSPEC").unwrap_or_else(|_| "cmd.exe".into())
+        windows_powershell()
     }
     #[cfg(not(windows))]
     {
@@ -304,6 +362,63 @@ pub(crate) fn default_shell() -> String {
             .filter(|s| Path::new(s).is_absolute())
             .unwrap_or_else(|| "/bin/sh".into())
     }
+}
+
+/// PowerShell 7 (`pwsh`), иначе Windows PowerShell 5.1. Один выбор на процесс.
+#[cfg(windows)]
+fn windows_powershell() -> String {
+    static CACHE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    CACHE.get_or_init(find_windows_powershell).clone()
+}
+
+#[cfg(windows)]
+fn find_windows_powershell() -> String {
+    if let Some(found) = find_windows_exe("pwsh.exe") {
+        return found;
+    }
+    if let Some(program_files) = std::env::var_os("ProgramFiles") {
+        let root = PathBuf::from(program_files).join("PowerShell");
+        for edition in ["7", "7-preview"] {
+            let candidate = root.join(edition).join("pwsh.exe");
+            if candidate.is_file() {
+                return candidate.to_string_lossy().into_owned();
+            }
+        }
+    }
+    if let Some(found) = find_windows_exe("powershell.exe") {
+        return found;
+    }
+    let system_root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+    PathBuf::from(system_root)
+        .join("System32")
+        .join("WindowsPowerShell")
+        .join("v1.0")
+        .join("powershell.exe")
+        .to_string_lossy()
+        .into_owned()
+}
+
+#[cfg(windows)]
+fn find_windows_exe(name: &str) -> Option<String> {
+    let path = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path) {
+        let candidate = dir.join(name);
+        if candidate.is_file() {
+            return Some(candidate.to_string_lossy().into_owned());
+        }
+    }
+    None
+}
+
+/// Аргументы пользовательского PowerShell: без логотипа, UTF-8, профиль читается.
+#[cfg(windows)]
+fn windows_user_shell_args() -> Vec<String> {
+    vec![
+        "-NoLogo".into(),
+        "-NoExit".into(),
+        "-Command".into(),
+        "$utf8 = New-Object System.Text.UTF8Encoding $false; [Console]::InputEncoding = $utf8; [Console]::OutputEncoding = $utf8; $OutputEncoding = $utf8; if ($PSVersionTable.PSVersion.Major -lt 6) { cmd /c 'chcp 65001 >nul' }".into(),
+    ]
 }
 
 fn pty_size(cols: u16, rows: u16) -> PtySize {
@@ -479,8 +594,8 @@ fn apply_appimage_host_env(cmd: &mut CommandBuilder) {
 }
 
 /// Окружение агентского PTY: без пейджера, без TUI-прогресса и без записи в историю пользователя.
-fn agent_quiet_env() -> [(&'static str, &'static str); 11] {
-    [
+fn agent_quiet_env() -> Vec<(&'static str, &'static str)> {
+    let mut env = vec![
         // git blame и man не должны открывать пейджер: он читает stdin PTY и забирает маркер.
         ("GIT_PAGER", "cat"),
         ("PAGER", "cat"),
@@ -492,11 +607,13 @@ fn agent_quiet_env() -> [(&'static str, &'static str); 11] {
         ("DOCKER_CLI_HINTS", "false"),
         ("CI", "1"),
         ("NO_COLOR", "1"),
-        // Команды агента не попадают в HISTFILE пользователя. rc может вернуть свой файл — хук ставит его снова.
-        ("HISTFILE", "/dev/null"),
         // Laravel CLI и похожие установщики включают неинтерактивный режим. В PTY не пишем export.
         ("AI_AGENT", "i-coder"),
-    ]
+    ];
+    // Команды агента не попадают в HISTFILE пользователя. На Windows истории PowerShell нет в HISTFILE.
+    #[cfg(unix)]
+    env.push(("HISTFILE", "/dev/null"));
+    env
 }
 
 /// Запускает оболочку в PTY и читает её вывод в отдельном потоке.
@@ -577,6 +694,8 @@ fn spawn_session(
         run_ctl: Mutex::new(RunCtl::default()),
         marker_hook: AtomicBool::new(false),
         expects_c: AtomicBool::new(launch.expects_c),
+        fish_shell: AtomicBool::new(matches!(prompt_shell(shell), Some(PromptShell::Fish))),
+        powershell_shell: AtomicBool::new(matches!(prompt_shell(shell), Some(PromptShell::PowerShell))),
         shell_gone: AtomicBool::new(false),
         marker_nonce: if agent { nonce } else { String::new() },
         last_seq: AtomicU64::new(0),
@@ -609,13 +728,16 @@ enum PromptShell {
     Bash,
     Zsh,
     Fish,
+    PowerShell,
 }
 
 fn prompt_shell(shell: &str) -> Option<PromptShell> {
-    match Path::new(shell).file_name().and_then(|name| name.to_str()) {
-        Some("bash") => Some(PromptShell::Bash),
-        Some("zsh") => Some(PromptShell::Zsh),
-        Some("fish") => Some(PromptShell::Fish),
+    let name = shell.rsplit(['/', '\\']).next().unwrap_or(shell);
+    match name.to_ascii_lowercase().as_str() {
+        "bash" => Some(PromptShell::Bash),
+        "zsh" => Some(PromptShell::Zsh),
+        "fish" => Some(PromptShell::Fish),
+        "pwsh" | "pwsh.exe" | "powershell" | "powershell.exe" => Some(PromptShell::PowerShell),
         _ => None,
     }
 }
@@ -715,6 +837,7 @@ fn prepare_shell_integration(
         PromptShell::Zsh => prepare_zsh(&dir, user.as_deref(), clean_user_rc(shell_args)),
         PromptShell::Bash => prepare_bash(&dir, user.is_some()),
         PromptShell::Fish => prepare_fish(&dir, user.is_some()),
+        PromptShell::PowerShell => prepare_powershell(&dir),
     };
     if let Err(error) = built {
         let _ = fs::remove_dir_all(&dir);
@@ -751,9 +874,21 @@ fn prepare_shell_integration(
                 vec!["-l".to_string(), "-C".to_string(), source]
             }
         }
+        PromptShell::PowerShell => {
+            let init = dir.join("init.ps1").to_string_lossy().replace('\'', "''");
+            vec![
+                "-NoLogo".to_string(),
+                "-NoProfile".to_string(),
+                "-ExecutionPolicy".to_string(),
+                "Bypass".to_string(),
+                "-NoExit".to_string(),
+                "-Command".to_string(),
+                format!(". '{init}'"),
+            ]
+        }
     };
     let expects_c = match kind {
-        PromptShell::Zsh | PromptShell::Fish => true,
+        PromptShell::Zsh | PromptShell::Fish | PromptShell::PowerShell => true,
         PromptShell::Bash => bash_supports_ps0(shell),
     };
     ShellLaunch { args, env, dir: Some(dir), expects_c }
@@ -903,11 +1038,82 @@ printf '\033]633;IC:%s:D:1:0:%s\007' $ICODER_NONCE $PWD
     Ok(())
 }
 
+fn prepare_powershell(dir: &Path) -> Result<(), String> {
+    // Профиль пользователя агент не читает: хуки и UTF-8 ставим сами.
+    // Маркер C печатает обёртка PSConsoleHostReadLine, маркер D — prompt.
+    let init = r#"
+$utf8 = New-Object System.Text.UTF8Encoding $false
+try {
+  [Console]::InputEncoding = $utf8
+  [Console]::OutputEncoding = $utf8
+  $OutputEncoding = $utf8
+} catch {}
+try { if ($PSVersionTable.PSVersion.Major -lt 6) { cmd /c 'chcp 65001 >nul' } } catch {}
+try { Set-PSReadLineOption -HistorySaveStyle SaveNothing } catch {}
+$global:ICODER_SEQ = 1
+function global:__IcEmit([string]$Body) {
+  [Console]::Out.Write(([char]27).ToString() + ']633;IC:' + $Body + ([char]7).ToString())
+}
+$script:__IcOrigReadLine = $null
+if (Test-Path Function:\PSConsoleHostReadLine) {
+  $script:__IcOrigReadLine = ${function:PSConsoleHostReadLine}
+}
+function global:PSConsoleHostReadLine {
+  if ($script:__IcOrigReadLine) {
+    $line = & $script:__IcOrigReadLine
+  } else {
+    $line = [Console]::In.ReadLine()
+  }
+  if ($null -ne $line -and $line.Length -gt 0) {
+    __IcEmit ($env:ICODER_NONCE + ':C')
+  }
+  return $line
+}
+function global:prompt {
+  $ok = $?
+  $native = $LASTEXITCODE
+  $ec = 0
+  if ($null -ne $native) { $ec = [int]$native }
+  if (-not $ok -and $ec -eq 0) { $ec = 1 }
+  $global:LASTEXITCODE = 0
+  $global:ICODER_SEQ = [int]$global:ICODER_SEQ + 1
+  $cwd = (Get-Location).Path
+  __IcEmit ($env:ICODER_NONCE + ':D:' + $global:ICODER_SEQ + ':' + $ec + ':' + $cwd)
+  return "PS $cwd> "
+}
+__IcEmit ($env:ICODER_NONCE + ':D:1:0:' + (Get-Location).Path)
+"#;
+    write_private(&dir.join("init.ps1"), init)?;
+    Ok(())
+}
+
+/// Интерактивный PTY выполняет одну законченную команду на приглашение.
+/// Heredoc и команды после терминатора иначе дают маркер D после первой команды,
+/// и захват закрывается до хвоста скрипта. `{ }` / `begin` оставляют `cd` в том же шелле.
+fn wrap_multiline_command(command: &str, fish: bool, powershell: bool) -> String {
+    let command = command.trim_end_matches(['\r', '\n']);
+    if !command.contains('\n') {
+        return command.to_string();
+    }
+    if powershell {
+        format!(". {{\n{command}\n}}")
+    } else if fish {
+        format!("begin\n{command}\nend")
+    } else {
+        format!("{{\n{command}\n}}")
+    }
+}
+
 /// Хук уже стоит: в PTY уходит только команда. Иначе маркер D печатает следующая строка, без префикса в самой команде.
-fn command_line(command: &str, nonce: &str, seq: u64, hook: bool) -> String {
+fn command_line(command: &str, nonce: &str, seq: u64, hook: bool, powershell: bool) -> String {
     let command = command.trim_end_matches(['\r', '\n']);
     if hook {
         return format!("{command}\n");
+    }
+    if powershell {
+        return format!(
+            "{command}\n$__ic_ok=$?; $__ic_n=$LASTEXITCODE; $__ic_ec= if ($null -ne $__ic_n) {{ [int]$__ic_n }} elseif ($__ic_ok) {{ 0 }} else {{ 1 }}; [Console]::Out.Write(([char]27).ToString() + ']633;IC:{nonce}:D:{seq}:' + $__ic_ec + ':' + (Get-Location).Path + ([char]7).ToString())\n"
+        );
     }
     format!("{command}\nprintf '\\033]633;IC:{nonce}:D:{seq}:%d:%s\\007' \"$?\" \"$PWD\"\n")
 }
@@ -1003,16 +1209,18 @@ pub fn terminal_open(
     let exit_app = app.clone();
     let exit_input_id = exit_id.clone();
     #[cfg(windows)]
-    let shell_args: &[&str] = &[];
+    let windows_args = windows_user_shell_args();
+    #[cfg(windows)]
+    let shell_args: Vec<&str> = windows_args.iter().map(String::as_str).collect();
     #[cfg(not(windows))]
-    let shell_args: &[&str] = &["-l"];
+    let shell_args: Vec<&str> = vec!["-l"];
     let session = spawn_session(
         &path,
         cols,
         rows,
         agent,
         &default_shell(),
-        shell_args,
+        &shell_args,
         None,
         Some(on_data),
         Some(Box::new(move || {
@@ -1104,87 +1312,79 @@ pub async fn agent_run_command(
     command: String,
     run_token: String,
 ) -> Result<AgentRunResult, String> {
-    #[cfg(windows)]
-    {
-        let _ = (&app, &state, &session_id, &command, &run_token);
-        return Err("Агент-терминал пока работает только в macOS и Linux".into());
+    let command = command.trim().to_string();
+    if command.is_empty() {
+        return Err("Пустая команда".into());
     }
-    #[cfg(not(windows))]
-    {
-        let command = command.trim().to_string();
-        if command.is_empty() {
-            return Err("Пустая команда".into());
-        }
-        if command.len() > MAX_COMMAND_BYTES {
-            return Err("Слишком длинная команда".into());
-        }
-        if command.contains('\0') {
-            return Err("Команда содержит недопустимый символ".into());
-        }
+    if command.len() > MAX_COMMAND_BYTES {
+        return Err("Слишком длинная команда".into());
+    }
+    if command.contains('\0') {
+        return Err("Команда содержит недопустимый символ".into());
+    }
 
-        let session = find_session(&state, &session_id)?;
-        if !session.agent {
-            return Err("Команды агента выполняются только в терминале агента".into());
-        }
+    let session = find_session(&state, &session_id)?;
+    if !session.agent {
+        return Err("Команды агента выполняются только в терминале агента".into());
+    }
 
-        if let Some(err) = syntax_check_stderr(&command) {
-            return Ok(syntax_failed(&err, current_cwd(&session)));
-        }
-        if has_pending(&session) {
-            if run_is_cancelled(&session) {
-                let run_lock = session.run_lock.clone();
-                let _guard = run_lock.lock().await;
-                let leftover = session.clone();
-                let finished = tokio::task::spawn_blocking(move || poll_marked(&leftover, POLL_WAIT))
-                    .await
-                    .map_err(|e| e.to_string())??;
-                leave_command(&session);
-                if finished.still_running {
-                    return Ok(refused(
-                        "The previous command is still running. Do not start another command. Tell the user you are waiting, then emit <poll_command/>.",
-                        current_cwd(&session),
-                    ));
-                }
-            } else {
+    if let Some(err) = syntax_check_stderr(&command) {
+        return Ok(syntax_failed(&err, current_cwd(&session)));
+    }
+    if has_pending(&session) {
+        if run_is_cancelled(&session) {
+            let run_lock = session.run_lock.clone();
+            let _guard = run_lock.lock().await;
+            let leftover = session.clone();
+            let finished = tokio::task::spawn_blocking(move || poll_marked(&leftover, POLL_WAIT))
+                .await
+                .map_err(|e| e.to_string())??;
+            leave_command(&session);
+            if finished.still_running {
                 return Ok(refused(
                     "The previous command is still running. Do not start another command. Tell the user you are waiting, then emit <poll_command/>.",
                     current_cwd(&session),
                 ));
             }
+        } else {
+            return Ok(refused(
+                "The previous command is still running. Do not start another command. Tell the user you are waiting, then emit <poll_command/>.",
+                current_cwd(&session),
+            ));
         }
-
-        enter_command(&session, &run_token);
-        let _leave = LeaveCommand(session.clone());
-
-        let cwd = current_cwd(&session);
-        match policy::check(&command, &session.cwd, Path::new(&cwd)) {
-            policy::Verdict::Allow => {}
-            policy::Verdict::Ask(reasons) => {
-                match request_approval(&app, &state, &session_id, &command, reasons).await {
-                    Ok(true) => {}
-                    Ok(false) => {
-                        return Ok(refused("Команда отклонена пользователем", current_cwd(&session)));
-                    }
-                    Err(message) if message == APPROVAL_TIMEOUT_ERROR => {
-                        return Ok(refused(
-                            "Превышено время ожидания подтверждения. Не повторяй эту команду без явного ответа пользователя.",
-                            current_cwd(&session),
-                        ));
-                    }
-                    Err(message) => return Err(message),
-                }
-            }
-            policy::Verdict::Unparsed => {
-                return Ok(unparsed_failed(current_cwd(&session)));
-            }
-        }
-
-        let run_lock = session.run_lock.clone();
-        let _guard = run_lock.lock().await;
-        tokio::task::spawn_blocking(move || run_marked(&session, &command))
-            .await
-            .map_err(|e| e.to_string())?
     }
+
+    enter_command(&session, &run_token);
+    let _leave = LeaveCommand(session.clone());
+
+    let cwd = current_cwd(&session);
+    match policy::check(&command, &session.cwd, Path::new(&cwd)) {
+        policy::Verdict::Allow => {}
+        policy::Verdict::Ask(reasons) => {
+            match request_approval(&app, &state, &session_id, &command, reasons).await {
+                Ok(true) => {}
+                Ok(false) => {
+                    return Ok(refused("Команда отклонена пользователем", current_cwd(&session)));
+                }
+                Err(message) if message == APPROVAL_TIMEOUT_ERROR => {
+                    return Ok(refused(
+                        "Превышено время ожидания подтверждения. Не повторяй эту команду без явного ответа пользователя.",
+                        current_cwd(&session),
+                    ));
+                }
+                Err(message) => return Err(message),
+            }
+        }
+        policy::Verdict::Unparsed => {
+            return Ok(unparsed_failed(current_cwd(&session)));
+        }
+    }
+
+    let run_lock = session.run_lock.clone();
+    let _guard = run_lock.lock().await;
+    tokio::task::spawn_blocking(move || run_marked(&session, &command))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// Опрос незавершённой команды. Ждёт до 30 секунд и не пишет новую команду в PTY.
@@ -1194,39 +1394,31 @@ pub async fn agent_poll_command(
     session_id: String,
     run_token: String,
 ) -> Result<AgentRunResult, String> {
-    #[cfg(windows)]
-    {
-        let _ = (&state, &session_id, &run_token);
-        return Err("Агент-терминал пока работает только в macOS и Linux".into());
+    let session = find_session(&state, &session_id)?;
+    if !session.agent {
+        return Err("Команды агента выполняются только в терминале агента".into());
     }
-    #[cfg(not(windows))]
-    {
+    if !has_pending(&session) {
+        return Ok(refused(
+            "No command is running. Emit <run_command> instead of <poll_command/>.",
+            current_cwd(&session),
+        ));
+    }
+    if let Ok(mut ctl) = session.run_ctl.lock() {
+        if !run_token.is_empty() {
+            ctl.token = run_token;
+        }
+    }
+    let run_lock = session.run_lock.clone();
+    let _guard = run_lock.lock().await;
+    let result = tokio::task::spawn_blocking(move || poll_marked(&session, POLL_WAIT))
+        .await
+        .map_err(|e| e.to_string())??;
+    if !result.still_running {
         let session = find_session(&state, &session_id)?;
-        if !session.agent {
-            return Err("Команды агента выполняются только в терминале агента".into());
-        }
-        if !has_pending(&session) {
-            return Ok(refused(
-                "No command is running. Emit <run_command> instead of <poll_command/>.",
-                current_cwd(&session),
-            ));
-        }
-        if let Ok(mut ctl) = session.run_ctl.lock() {
-            if !run_token.is_empty() {
-                ctl.token = run_token;
-            }
-        }
-        let run_lock = session.run_lock.clone();
-        let _guard = run_lock.lock().await;
-        let result = tokio::task::spawn_blocking(move || poll_marked(&session, POLL_WAIT))
-            .await
-            .map_err(|e| e.to_string())??;
-        if !result.still_running {
-            let session = find_session(&state, &session_id)?;
-            leave_command(&session);
-        }
-        Ok(result)
+        leave_command(&session);
     }
+    Ok(result)
 }
 
 /// Кнопка «Стоп»: мягко завершает команду с тем же `run_token`, оболочку сеанса не закрывает.
@@ -1236,21 +1428,13 @@ pub fn agent_cancel_command(
     run_token: String,
     state: State<'_, TerminalState>,
 ) -> Result<(), String> {
-    #[cfg(windows)]
-    {
-        let _ = (session_id, run_token, state);
+    let Ok(session) = find_session(&state, &session_id) else {
         return Ok(());
+    };
+    if request_cancel(&session, &run_token) {
+        write_intr(&session);
     }
-    #[cfg(not(windows))]
-    {
-        let Ok(session) = find_session(&state, &session_id) else {
-            return Ok(());
-        };
-        if request_cancel(&session, &run_token) {
-            write_intr(&session);
-        }
-        Ok(())
-    }
+    Ok(())
 }
 
 struct LeaveCommand(Arc<Session>);
@@ -1356,9 +1540,72 @@ fn signal_foreground(session: &Session, sig: i32) {
             libc::kill(-pgrp, sig);
         }
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        let _ = sig;
+        kill_windows_command_tree(session);
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         let _ = (session, sig);
+    }
+}
+
+/// Завершает потомков оболочки, саму оболочку сеанса не трогает.
+#[cfg(windows)]
+fn kill_windows_command_tree(session: &Session) {
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+    };
+    use windows_sys::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
+
+    let shell = {
+        let Ok(child) = session.child.lock() else {
+            return;
+        };
+        child.process_id().unwrap_or(0)
+    };
+    if shell == 0 {
+        return;
+    }
+
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snap == INVALID_HANDLE_VALUE {
+            return;
+        }
+        let mut entry: PROCESSENTRY32W = std::mem::zeroed();
+        entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        let mut pairs: Vec<(u32, u32)> = Vec::new();
+        if Process32FirstW(snap, &mut entry) != 0 {
+            loop {
+                pairs.push((entry.th32ProcessID, entry.th32ParentProcessID));
+                if Process32NextW(snap, &mut entry) == 0 {
+                    break;
+                }
+            }
+        }
+        CloseHandle(snap);
+
+        let mut targets: Vec<u32> = Vec::new();
+        let mut stack = vec![shell];
+        while let Some(parent) = stack.pop() {
+            for (pid, ppid) in &pairs {
+                if *ppid == parent && *pid != shell && !targets.contains(pid) {
+                    targets.push(*pid);
+                    stack.push(*pid);
+                }
+            }
+        }
+        for pid in targets {
+            let handle = OpenProcess(PROCESS_TERMINATE, 0, pid);
+            if handle.is_null() {
+                continue;
+            }
+            let _ = TerminateProcess(handle, 1);
+            CloseHandle(handle);
+        }
     }
 }
 
@@ -1471,7 +1718,13 @@ fn run_marked_wait(session: &Session, command: &str, wait: Duration) -> Result<A
 
     let hook = session.marker_hook.load(Ordering::Acquire);
     let seq = session.last_seq.load(Ordering::Acquire).saturating_add(1);
-    let line = command_line(command, &session.marker_nonce, seq, hook);
+    let powershell = session.powershell_shell.load(Ordering::Acquire);
+    let pty_command = wrap_multiline_command(
+        command,
+        session.fish_shell.load(Ordering::Acquire),
+        powershell,
+    );
+    let line = command_line(&pty_command, &session.marker_nonce, seq, hook, powershell);
     {
         let mut writer = lock(&session.writer)?;
         writer.write_all(line.as_bytes()).map_err(|e| e.to_string())?;
@@ -1797,14 +2050,18 @@ fn advance_cancel(session: &Session, phase: CancelPhase) -> CancelPhase {
         CancelPhase::Intr(at) if at.elapsed() >= CANCEL_INTR_WAIT => {
             #[cfg(unix)]
             signal_foreground(session, libc::SIGTERM);
-            #[cfg(not(unix))]
+            #[cfg(windows)]
+            signal_foreground(session, 0);
+            #[cfg(not(any(unix, windows)))]
             let _ = session;
             CancelPhase::Term(Instant::now())
         }
         CancelPhase::Term(at) if at.elapsed() >= CANCEL_TERM_WAIT => {
             #[cfg(unix)]
             signal_foreground(session, libc::SIGKILL);
-            #[cfg(not(unix))]
+            #[cfg(windows)]
+            signal_foreground(session, 0);
+            #[cfg(not(any(unix, windows)))]
             let _ = session;
             CancelPhase::Kill(Instant::now())
         }
@@ -2122,6 +2379,9 @@ mod tests {
         let text = format!("hello\n{}\nrest", osc_d("abc", 2, 0, "/Users/me/proj"));
         let marker = find_done_marker(&text, "abc", 0, false).expect("marker");
         assert_eq!((marker.seq, marker.code, marker.cwd), (2, 0, "/Users/me/proj".to_string()));
+        let windows = osc_d("abc", 4, 0, r"C:\Users\me\proj");
+        let marker = find_done_marker(&windows, "abc", 0, false).expect("windows cwd");
+        assert_eq!(marker.cwd, r"C:\Users\me\proj");
         let failed = osc_d("abc", 3, 127, "/tmp");
         let marker = find_done_marker(&failed, "abc", 0, false).expect("failed");
         assert_eq!((marker.code, marker.cwd), (127, "/tmp".to_string()));
@@ -2281,6 +2541,7 @@ mod tests {
         assert!(env.contains(&("GIT_PAGER", "cat")));
         assert!(env.contains(&("COMPOSE_PROGRESS", "plain")));
         assert!(env.contains(&("DOCKER_CLI_HINTS", "false")));
+        #[cfg(unix)]
         assert!(env.contains(&("HISTFILE", "/dev/null")));
         assert!(env.contains(&("AI_AGENT", "i-coder")));
     }
@@ -2471,17 +2732,38 @@ mod tests {
 
     #[test]
     fn fallback_marker_is_on_the_next_line() {
-        let line = super::command_line("echo hi", "abc", 4, false);
+        let line = super::command_line("echo hi", "abc", 4, false, false);
         assert_eq!(line.matches('\n').count(), 2);
         assert!(line.starts_with("echo hi\nprintf "));
         assert!(line.contains("633;IC:abc:D:4:%d:%s"));
         assert!(!line.contains("ICODER_TOKEN"));
+        let ps = super::command_line("Write-Output hi", "abc", 4, false, true);
+        assert!(ps.starts_with("Write-Output hi\n"));
+        assert!(ps.contains("633;IC:abc:D:4:"));
+        assert!(ps.contains("Get-Location"));
+        assert!(!ps.contains("printf "));
+    }
+
+    #[test]
+    fn prompt_shell_recognizes_powershell() {
+        assert!(matches!(
+            super::prompt_shell("pwsh.exe"),
+            Some(super::PromptShell::PowerShell)
+        ));
+        assert!(matches!(
+            super::prompt_shell("powershell.exe"),
+            Some(super::PromptShell::PowerShell)
+        ));
+        assert!(matches!(
+            super::prompt_shell(r"C:\Program Files\PowerShell\7\pwsh.exe"),
+            Some(super::PromptShell::PowerShell)
+        ));
     }
 
     #[test]
     fn multiline_marker_is_on_its_own_line() {
         let cmd = "python3 - <<'EOF'\nprint(1)\nEOF";
-        let line = super::command_line(cmd, "abc", 2, false);
+        let line = super::command_line(cmd, "abc", 2, false, false);
         assert!(line.contains("EOF\nprintf "));
         assert!(!line.contains("EOF; printf"));
         assert!(!line.contains("ICODER_TOKEN"));
@@ -2489,8 +2771,26 @@ mod tests {
 
     #[test]
     fn hook_command_is_the_command_itself() {
-        let line = super::command_line("echo hi # comment", "abc", 1, true);
+        let line = super::command_line("echo hi # comment", "abc", 1, true, false);
         assert_eq!(line, "echo hi # comment\n");
+    }
+
+    #[test]
+    fn multiline_script_is_one_compound_command() {
+        let cmd = "python3 - <<'EOF'\nprint(1)\nEOF\necho tail";
+        assert_eq!(
+            super::wrap_multiline_command(cmd, false, false),
+            "{\npython3 - <<'EOF'\nprint(1)\nEOF\necho tail\n}"
+        );
+        assert_eq!(
+            super::wrap_multiline_command(cmd, true, false),
+            "begin\npython3 - <<'EOF'\nprint(1)\nEOF\necho tail\nend"
+        );
+        assert_eq!(
+            super::wrap_multiline_command(cmd, false, true),
+            ". {\npython3 - <<'EOF'\nprint(1)\nEOF\necho tail\n}"
+        );
+        assert_eq!(super::wrap_multiline_command("echo hi", false, false), "echo hi");
     }
 
     #[cfg(unix)]
@@ -2645,6 +2945,60 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn heredoc_then_followup_command_keeps_tail_output() {
+        let python = ["/usr/bin/python3", "/bin/python3", "/usr/local/bin/python3"]
+            .into_iter()
+            .find(|p| std::path::Path::new(p).is_file());
+        let Some(python) = python else {
+            return;
+        };
+        let shells: &[(&str, &[&str])] = &[
+            ("/bin/zsh", &["-f"]),
+            ("/usr/bin/zsh", &["-f"]),
+            ("/bin/bash", &["--noprofile", "--norc"]),
+            ("/bin/sh", &[]),
+        ];
+        let mut ran = false;
+        for (shell, args) in shells {
+            if !std::path::Path::new(shell).is_file() {
+                continue;
+            }
+            ran = true;
+            let cwd = std::env::temp_dir();
+            let session =
+                super::spawn_session(&cwd, 80, 24, true, shell, args, None, None, None).expect("pty");
+            struct Kill(std::sync::Arc<super::Session>);
+            impl Drop for Kill {
+                fn drop(&mut self) {
+                    super::kill_session(&self.0);
+                }
+            }
+            let _kill = Kill(session.clone());
+
+            let cmd = format!("{python} - <<'PYEOF'\nprint('head-ok')\nPYEOF\necho tail-ok");
+            super::enter_command(&session, "heredoc-tail");
+            let result = super::run_marked(&session, &cmd).expect("heredoc-tail");
+            super::leave_command(&session);
+            assert_eq!(result.exit_code, 0, "{shell}: {result:?}");
+            assert!(result.output.contains("head-ok"), "{shell}: {result:?}");
+            assert!(result.output.contains("tail-ok"), "{shell}: {result:?}");
+
+            let silent = format!("{python} - <<'PYEOF'\npass\nPYEOF\necho after-silent");
+            super::enter_command(&session, "silent-tail");
+            let silent_result = super::run_marked(&session, &silent).expect("silent-tail");
+            super::leave_command(&session);
+            assert_eq!(silent_result.exit_code, 0, "{shell}: {silent_result:?}");
+            assert!(
+                silent_result.output.contains("after-silent"),
+                "{shell}: {silent_result:?}"
+            );
+            break;
+        }
+        assert!(ran, "no POSIX shell found for heredoc tail test");
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn zsh_keeps_exit_code_and_shows_the_command_in_the_pty() {
         let shell = ["/bin/zsh", "/usr/bin/zsh"].into_iter().find(|path| std::path::Path::new(path).is_file());
         let Some(shell) = shell else {
@@ -2775,5 +3129,55 @@ mod tests {
         super::leave_command(&session);
         assert_eq!(again.exit_code, 0, "{again:?}");
         assert!(again.output.contains("still-alive"), "{again:?}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn powershell_pty_reports_output_exit_code_and_cwd() {
+        let cwd = std::env::temp_dir();
+        let shell = super::default_shell();
+        let session = super::spawn_session(&cwd, 80, 24, true, &shell, &[], None, None, None).expect("pty");
+        struct Kill(std::sync::Arc<super::Session>);
+        impl Drop for Kill {
+            fn drop(&mut self) {
+                super::kill_session(&self.0);
+            }
+        }
+        let _kill = Kill(session.clone());
+        assert!(
+            session.marker_hook.load(std::sync::atomic::Ordering::Acquire),
+            "PowerShell hook was not installed for {shell}"
+        );
+
+        super::enter_command(&session, "echo");
+        let shown = super::run_marked(&session, "Write-Output hello-ps").expect("echo");
+        super::leave_command(&session);
+        assert_eq!(shown.exit_code, 0, "{shown:?}");
+        assert!(shown.output.contains("hello-ps"), "{shown:?}");
+
+        super::enter_command(&session, "fail");
+        let failed = super::run_marked(&session, "cmd /c exit 7").expect("fail");
+        super::leave_command(&session);
+        assert_eq!(failed.exit_code, 7, "{failed:?}");
+
+        super::enter_command(&session, "cd");
+        let moved = super::run_marked(&session, "Set-Location -LiteralPath $env:TEMP; Get-Location | Select-Object -ExpandProperty Path").expect("cd");
+        super::leave_command(&session);
+        assert_eq!(moved.exit_code, 0, "{moved:?}");
+        assert!(!moved.cwd.is_empty(), "{moved:?}");
+
+        super::enter_command(&session, "multi");
+        let multi = super::run_marked(&session, "Write-Output head-ok\nWrite-Output tail-ok").expect("multi");
+        super::leave_command(&session);
+        assert_eq!(multi.exit_code, 0, "{multi:?}");
+        assert!(multi.output.contains("head-ok"), "{multi:?}");
+        assert!(multi.output.contains("tail-ok"), "{multi:?}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn powershell_syntax_check_rejects_broken_input() {
+        assert!(super::syntax_check_stderr("Write-Output hi").is_none());
+        assert!(super::syntax_check_stderr("if ($true { Write-Output hi").is_some());
     }
 }

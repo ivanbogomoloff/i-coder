@@ -50,6 +50,11 @@ function isLinuxPlatform(): boolean {
   return /Linux/i.test(navigator.platform) || /Linux/i.test(navigator.userAgent);
 }
 
+function isWindowsPlatform(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  return /Win/i.test(navigator.platform) || /Windows/i.test(navigator.userAgent);
+}
+
 /**
  * Right-click menu for the IDE terminal. Stops the event so xterm does not
  * `select()` its helper textarea and take the OS selection.
@@ -309,7 +314,9 @@ export function createTerminalView(el: HTMLElement, handlers: TerminalViewHandle
   }
   console.info('terminal renderer', mode);
 
-  const inputSub = term.onData((data) => handlers.onInput(remapAltArrowSequences(data)));
+  const inputSub = term.onData((data) =>
+    handlers.onInput(isWindowsPlatform() ? data : remapAltArrowSequences(data)),
+  );
   const resizeSub = term.onResize(({ cols, rows }) => handlers.onResize(cols, rows));
   term.attachCustomKeyEventHandler((event) =>
     handleTerminalCopyKey(event, term.getSelection(), isMacPlatform(), copyTerminalSelection),

@@ -74,6 +74,18 @@ describe('checkCommandPaths (Windows)', () => {
     expect(checkCommandPaths('dir src\\a.ts', WIN_ROOT, 'c:\\Users\\me\\proj')).toBeNull();
     expect(checkCommandPaths('dir C:\\Users\\me\\proj\\src', WIN_ROOT, 'c:\\Users\\me\\proj')).toBeNull();
   });
+
+  it('refuses USERPROFILE and Set-Location outside the project', () => {
+    expect(checkCommandPaths('Get-Content $env:USERPROFILE\\secret.txt', WIN_ROOT, WIN_ROOT)).not.toBeNull();
+    expect(checkCommandPaths('Set-Location C:\\Windows', WIN_ROOT, WIN_ROOT)).not.toBeNull();
+    expect(checkCommandPaths('Set-Location src', WIN_ROOT, WIN_ROOT)).toBeNull();
+  });
+
+  it('refuses Remove-Item and del outside the project', () => {
+    expect(checkCommandPaths('Remove-Item C:\\Windows\\x', WIN_ROOT, WIN_ROOT)).not.toBeNull();
+    expect(checkCommandPaths('del C:\\Temp\\x', WIN_ROOT, WIN_ROOT)).not.toBeNull();
+    expect(checkCommandPaths('Remove-Item dist', WIN_ROOT, WIN_ROOT)).toBeNull();
+  });
 });
 
 describe('splitShellWords and normalizeAbs', () => {

@@ -26,12 +26,21 @@ import {
 } from './backend';
 import { lineChangeCounts } from './line-diff';
 import { startBranchWatch, stopBranchWatch } from './branch-watch';
+import { currentProjectKey } from '../stores/project-history';
 
 export type { GitBranches, GitCompareResult, GitFileStat, GitLineLog, GitLogEntry } from './backend';
 
 export type GitHistoryTarget =
-  | { kind: 'file'; path: string }
-  | { kind: 'line'; path: string; line: number };
+  | { kind: 'file'; path: string; projectKey: string }
+  | { kind: 'line'; path: string; line: number; projectKey: string };
+
+export function gitHistoryVisible(
+  target: GitHistoryTarget | null,
+  ctx: { projectKey: string | null; activePath: string | null },
+): boolean {
+  if (!target || !ctx.projectKey || !ctx.activePath) return false;
+  return target.projectKey === ctx.projectKey && target.path === ctx.activePath;
+}
 
 /** Blob по commit oid: содержимое неизменяемо, кешируем без инвалидации. */
 const BLOB_CACHE_LIMIT = 300;
@@ -89,15 +98,37 @@ export function resetGitState() {
 }
 
 export function openGitHistory(path: string) {
-  gitHistoryTarget.set({ kind: 'file', path });
+  const projectKey = currentProjectKey();
+  if (!projectKey) return;
+  gitHistoryTarget.set({ kind: 'file', path, projectKey });
 }
 
 export function openGitLineHistory(path: string, line: number) {
-  gitHistoryTarget.set({ kind: 'line', path, line });
+  const projectKey = currentProjectKey();
+  if (!projectKey) return;
+  gitHistoryTarget.set({ kind: 'line', path, line, projectKey });
 }
 
 export function closeGitHistory() {
   gitHistoryTarget.set(null);
+}
+
+/** Keep history only while its file tab is still open in some pane. */
+export function dropGitHistoryIfMissing(openPaths: Iterable<string>) {
+  const open = openPaths instanceof Set ? openPaths : new Set(openPaths);
+  gitHistoryTarget.update((target) => (target && open.has(target.path) ? target : null));
+}
+
+/** Follow a file or directory rename so the history dock stays attached to the tab. */
+export function remapGitHistoryPath(from: string, to: string) {
+  gitHistoryTarget.update((target) => {
+    if (!target) return target;
+    if (target.path === from) return { ...target, path: to };
+    if (target.path.startsWith(`${from}/`)) {
+      return { ...target, path: `${to}${target.path.slice(from.length)}` };
+    }
+    return target;
+  });
 }
 
 async function backend(): Promise<GitBackend> {

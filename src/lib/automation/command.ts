@@ -22,25 +22,39 @@ export function shQuote(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
+/** PowerShell single-quote escape: apostrophe is doubled. */
+export function psQuote(value: string): string {
+  return `'${value.replace(/'/g, "''")}'`;
+}
+
+function isWindowsDesktop(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  return /Win/i.test(navigator.platform) || /Windows/i.test(navigator.userAgent);
+}
+
 function envAssignments(
   params: Record<string, string>,
   currentDir: string,
   currentFile: string,
   editor: AutomationEditorContext,
+  windows: boolean,
 ): string {
+  const quote = windows ? psQuote : shQuote;
+  const assign = (key: string, value: string) =>
+    windows ? `$env:${key} = ${quote(value)}` : `${key}=${quote(value)}`;
   const parts: string[] = [
-    `CURRENT_DIR=${shQuote(currentDir)}`,
-    `CURRENT_FILE=${shQuote(currentFile)}`,
-    `CURRENT_SELECTION_TEXT=${shQuote(editor.currentSelectionText)}`,
-    `CURRENT_CARET_LINE_TEXT=${shQuote(editor.currentCaretLineText)}`,
-    `CURRENT_CLASS=${shQuote(editor.currentClass)}`,
-    `CURRENT_METHOD=${shQuote(editor.currentMethod)}`,
+    assign('CURRENT_DIR', currentDir),
+    assign('CURRENT_FILE', currentFile),
+    assign('CURRENT_SELECTION_TEXT', editor.currentSelectionText),
+    assign('CURRENT_CARET_LINE_TEXT', editor.currentCaretLineText),
+    assign('CURRENT_CLASS', editor.currentClass),
+    assign('CURRENT_METHOD', editor.currentMethod),
   ];
   for (const [key, value] of Object.entries(params)) {
     if (!isValidParamKey(key) || RESERVED_ENV.has(key)) continue;
-    parts.push(`${key}=${shQuote(value)}`);
+    parts.push(assign(key, value));
   }
-  return parts.join(' ');
+  return windows ? parts.join('; ') : parts.join(' ');
 }
 
 function resolveScriptAbs(rootPath: string, scriptPath: string): string {
@@ -159,17 +173,18 @@ export function buildDesktopCommand(input: BuildCommandInput): string {
   const editor = input.editorContext ?? EMPTY_EDITOR_CONTEXT;
   if (!rootPath.trim()) throw new Error(tr('modules.automation.needFolder'));
 
+  const windows = isWindowsDesktop();
   let inner: string;
 
   if (script.lang === 'shell') {
-    const env = envAssignments(params, currentDir, currentFile, editor);
+    const env = envAssignments(params, currentDir, currentFile, editor, windows);
     if (script.mode === 'file') {
       const abs = resolveScriptAbs(rootPath, script.scriptPath);
-      inner = `${env} ${shQuote(abs)}`;
+      inner = windows ? `${env}; & ${psQuote(abs)}` : `${env} ${shQuote(abs)}`;
     } else {
       const body = script.script;
       if (!body.trim()) throw new Error(tr('modules.common.scriptEmpty'));
-      inner = `${env} bash -c ${shQuote(body)}`;
+      inner = windows ? `${env}; ${body}` : `${env} bash -c ${shQuote(body)}`;
     }
   } else {
     const source =
@@ -180,6 +195,9 @@ export function buildDesktopCommand(input: BuildCommandInput): string {
     inner = buildNodeWrapper(source, currentDir, currentFile, editor);
   }
 
+  if (windows) {
+    return `Push-Location ${psQuote(rootPath)}; ${inner}; Pop-Location`;
+  }
   return `(cd ${shQuote(rootPath)} && ${inner})`;
 }
 

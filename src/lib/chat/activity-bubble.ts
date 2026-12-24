@@ -2,6 +2,7 @@ import type { ChatMessage } from '../types';
 import type { DisplaySegment } from '../agent/display-segments';
 import { dbQueryText, searchQueryLabel } from '../agent/display-segments';
 import { agentTurnDiff } from '../agent/agent-review';
+import { parseSearchReplaceHunks } from '../agent/file-protocol/search-replace';
 import { lineChangeCounts } from '../git/line-diff';
 import { unifiedDiff } from '../git/unified-diff';
 
@@ -77,6 +78,39 @@ function tagText(source: string, tag: string): string {
 /** True when the host returned a still-running command, not a finished exit. */
 export function commandStillRunning(content: string | undefined): boolean {
   return /<status>\s*running\s*<\/status>/i.test(content ?? '');
+}
+
+/** Stderr that means the host or a model restriction refused the command before the PTY. */
+function clientRefusalStderr(stderr: string): boolean {
+  return (
+    /The command was not run/i.test(stderr) ||
+    /could not be parsed for the safety check/i.test(stderr) ||
+    /Syntax check failed/i.test(stderr) ||
+    /Команда не выполнена/.test(stderr) ||
+    /Команда отклонена пользователем/.test(stderr) ||
+    /Превышено время ожидания подтверждения/.test(stderr) ||
+    /previous command is still running/i.test(stderr) ||
+    /Do not start another command/i.test(stderr)
+  );
+}
+
+/**
+ * True when the client refused `run_command` before the shell started it.
+ * Empty content is a pending command and stays visible. A real non-zero exit stays visible.
+ */
+export function commandRejectedBeforeRun(content: string | undefined): boolean {
+  const raw = content?.trim() ?? '';
+  if (!raw) return false;
+  if (commandStillRunning(raw)) return false;
+  if (/^Error\b/i.test(raw)) return true;
+  if (/^Skipped:/i.test(raw)) return true;
+  if (!/<tool_response[\s>]/i.test(raw)) return false;
+  const exit = tagText(raw, 'exit_code').trim();
+  if (exit === '2') return true;
+  if (exit !== '1') return false;
+  const stdout = tagText(raw, 'stdout').trim();
+  if (stdout && stdout !== '[no output]') return false;
+  return clientRefusalStderr(tagText(raw, 'stderr'));
 }
 
 /** Visible stdout/stderr of a command result, without the tool_response wrapper. */
@@ -161,6 +195,25 @@ function createdRows(text: string): DiffPreviewRow[] {
   }));
 }
 
+const EDIT_HUNK_ACTIONS = new Set(['edit_file', 'edit_script']);
+
+/** SEARCH → REPLACE rows when the in-memory turn snapshot is gone. Markers stay out of the UI. */
+function hunkEditPreview(path: string, body: string): EditPreview {
+  const hunks = parseSearchReplaceHunks(body);
+  if (!hunks.length) return { added: 0, deleted: 0, rows: [], fallback: '' };
+  let added = 0;
+  let deleted = 0;
+  const rows: DiffPreviewRow[] = [];
+  const diffPath = path || 'file';
+  for (const hunk of hunks) {
+    const counts = lineChangeCounts(hunk.search, hunk.replace);
+    added += counts.added;
+    deleted += counts.deleted;
+    rows.push(...parseUnifiedRows(unifiedDiff(diffPath, hunk.search, hunk.replace)));
+  }
+  return { added, deleted, rows, fallback: '' };
+}
+
 /** Diff or file body for an edit bubble. Turn snapshot wins when it is still in memory. */
 export function editPreview(
   seg: ActivityAction,
@@ -190,6 +243,7 @@ export function editPreview(
     const counts = lineChangeCounts('', body);
     return { added: counts.added, deleted: 0, rows: createdRows(body.replace(/\n$/, '')), fallback: body };
   }
+  if (EDIT_HUNK_ACTIONS.has(seg.name)) return hunkEditPreview(path, body);
   return { added: 0, deleted: 0, rows: [], fallback: body };
 }
 
@@ -213,8 +267,13 @@ export function otherActionText(seg: ActivityAction, result?: ChatMessage): stri
   return withResult([head, body].filter(Boolean).join('\n'), result);
 }
 
+function isWindowsPlatform(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  return /Win/i.test(navigator.platform) || /Windows/i.test(navigator.userAgent);
+}
+
 export function actionLang(seg: ActivityAction): string {
-  if (seg.name === 'run_command') return 'bash';
+  if (seg.name === 'run_command') return isWindowsPlatform() ? 'powershell' : 'bash';
   if (seg.name === 'db') return 'sql';
   const path = seg.path ?? '';
   const ext = path.includes('.') ? path.split('.').pop() ?? '' : '';

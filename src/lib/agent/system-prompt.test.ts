@@ -358,6 +358,8 @@ describe('terminal mode prompt and snapshot', () => {
     expect(XML_TERMINAL_SYSTEM_PROMPT_EN).toContain('# COMMAND SHAPE');
     expect(XML_TERMINAL_SYSTEM_PROMPT_EN).toContain("&quot;");
     expect(XML_TERMINAL_SYSTEM_PROMPT_EN).toContain("python3 - << 'EOF'");
+    expect(XML_TERMINAL_SYSTEM_PROMPT_EN).toContain('[no output]');
+    expect(XML_TERMINAL_SYSTEM_PROMPT_EN).toContain('After a heredoc terminator');
     expect(XML_TERMINAL_SYSTEM_PROMPT_EN).toContain('MASS FILE WORK');
     expect(XML_TERMINAL_SYSTEM_PROMPT_EN).toContain('python3 -c');
     expect(XML_TERMINAL_SYSTEM_PROMPT_EN).toContain('temporary file deleted afterwards');
@@ -736,5 +738,54 @@ describe('host environment block', () => {
     expect(noDocker).toContain('- Installed CLI: rg, git');
     expect(noDocker).not.toContain('- Installed CLI: rg, git, curl');
     expect(noDocker).not.toContain('Docker / Permissions');
+  });
+
+  it('uses PowerShell terminal rules when the host OS is windows', () => {
+    const prompt = buildImmutableSystemPrompt({
+      provider: 'openai',
+      mode: 'terminal',
+      hostEnvironment: {
+        ...host,
+        os: 'windows',
+        shell: 'C:\\\\Program Files\\\\PowerShell\\\\7\\\\pwsh.exe',
+        uid: undefined,
+        gid: undefined,
+      },
+    });
+    expect(prompt).toContain('PowerShell parser');
+    expect(prompt).toContain('Get-ChildItem');
+    expect(prompt).toContain('Push-Location');
+    expect(prompt).toContain('Start-Process');
+    expect(prompt).not.toContain('bash -n');
+    expect(prompt).not.toContain("python3 - << 'EOF'");
+    expect(prompt).not.toContain('(cd subdir && ...)');
+    expect(prompt).not.toContain('nohup npm run dev');
+  });
+
+  it('puts PowerShell terminal rules into the general mode protocol on windows', () => {
+    const prompt = buildImmutableSystemPrompt({
+      provider: 'openai',
+      mode: 'general',
+      hostEnvironment: {
+        ...host,
+        os: 'windows',
+        shell: 'C:\\\\Windows\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe',
+        uid: undefined,
+        gid: undefined,
+      },
+    });
+    expect(prompt).toContain('python -c');
+    expect(prompt).not.toContain('python3 -c');
+    const block = buildModeProtocolBlock({
+      mode: 'terminal',
+      webTools: false,
+      mcpTools: false,
+      terminalAvailable: true,
+      windowsShell: true,
+    });
+    expect(block).toContain('PowerShell parser');
+    expect(block).toContain('Push-Location');
+    expect(block).not.toContain('bash -n');
+    expect(block).not.toContain('(cd subdir && ...)');
   });
 });

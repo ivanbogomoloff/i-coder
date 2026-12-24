@@ -765,6 +765,12 @@ const NUDGE_EN =
 const NUDGE_RU =
   'Ты не выдал теги действий и не завершил ответ тегом <done />. Продолжай через теги протокола или закончи кратким отчётом и <done />.';
 
+const NUDGE_TERMINAL_EN =
+  'You did not emit action tags and did not end with <done />. Continue with protocol tags, or finish with a short report and <done />. Multi-line commands and heredocs must use the tag body: <run_command> on its own line, then the script, then </run_command>. Do not put newlines in the command attribute.';
+
+const NUDGE_TERMINAL_RU =
+  'Ты не выдал теги действий и не завершил ответ тегом <done />. Продолжай через теги протокола или закончи кратким отчётом и <done />. Многострочные команды и heredoc клади в тело тега: <run_command> на отдельной строке, затем скрипт, затем </run_command>. Не клади перевод строки в атрибут command.';
+
 const NUDGE_PLAN_EN =
   'You did not finish with <done /> and did not emit a search_code, read_file, or list_directory tag. Continue research with one of those tags, or emit <plan_questions> with 2–4 <question> items and end with <done />, or output the full markdown plan (`- [ ]` steps, prose, and fenced code are allowed) and end with <done />. Do not ask in free markdown. Do NOT emit create_file, edit_file, or other write tags.';
 
@@ -2066,6 +2072,7 @@ async function runAgentLoop(opts: {
               terminalAvailable,
               ru,
               terminalSecurity: model.security,
+              windowsShell: hostEnvironment?.os === 'windows',
             }),
           );
       return attachStackHints(
@@ -2950,7 +2957,14 @@ async function runAgentLoop(opts: {
         } else {
           if (agentNudgeRetries < nudgeLimit) {
             agentNudgeRetries++;
-            pendingNudge = ru ? NUDGE_RU : NUDGE_EN;
+            pendingNudge =
+              activeMode === 'terminal'
+                ? ru
+                  ? NUDGE_TERMINAL_RU
+                  : NUDGE_TERMINAL_EN
+                : ru
+                  ? NUDGE_RU
+                  : NUDGE_EN;
             noteModelStep();
             continue;
           }

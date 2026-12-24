@@ -885,7 +885,10 @@
 
   function onGitHistory() {
     if (menuTarget?.kind !== 'file') return;
-    openGitHistory(menuTarget.path);
+    const path = menuTarget.path;
+    void openFileTab(path)
+      .then(() => openGitHistory(path))
+      .catch((e) => reportToastError(onToast, e));
   }
 
   async function onGitRevert() {

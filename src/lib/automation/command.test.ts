@@ -1,9 +1,15 @@
-import { describe, expect, it } from 'vitest';
-import { buildDesktopCommand, shQuote, validateParamsList } from './command';
+import { describe, expect, it, vi } from 'vitest';
+import { buildDesktopCommand, psQuote, shQuote, validateParamsList } from './command';
 
 describe('shQuote', () => {
   it('wraps and escapes apostrophes', () => {
     expect(shQuote("it's")).toBe(`'it'\\''s'`);
+  });
+});
+
+describe('psQuote', () => {
+  it('doubles apostrophes for PowerShell', () => {
+    expect(psQuote("it's")).toBe(`'it''s'`);
   });
 });
 
@@ -86,6 +92,32 @@ describe('buildDesktopCommand', () => {
     expect(cmd).toContain('function files(dirPath)');
     expect(cmd).not.toContain('collectFiles');
     expect(cmd).not.toContain('max = 5000');
+  });
+
+  it('builds a PowerShell line on Windows', () => {
+    vi.stubGlobal('navigator', { platform: 'Win32', userAgent: 'Windows' });
+    try {
+      const cmd = buildDesktopCommand({
+        script: {
+          lang: 'shell',
+          mode: 'inline',
+          script: 'Write-Output $env:CURRENT_DIR',
+          scriptPath: '',
+        },
+        rootPath: 'C:\\Users\\me\\proj',
+        currentDir: 'src',
+        currentFile: '',
+        params: {},
+      });
+      expect(cmd).toContain("Push-Location 'C:\\Users\\me\\proj'");
+      expect(cmd).toContain("$env:CURRENT_DIR = 'src'");
+      expect(cmd).toContain('Write-Output $env:CURRENT_DIR');
+      expect(cmd).toContain('Pop-Location');
+      expect(cmd).not.toContain('bash -c');
+      expect(cmd).not.toContain('&&');
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   makeTargetCommand,
   parseMakefileTargets,
@@ -65,5 +65,15 @@ describe('commands', () => {
   it('quotes targets for the shell', () => {
     expect(makeTargetCommand("foo'bar")).toBe(`make 'foo'\\''bar'`);
     expect(taskCommand('build:image')).toBe(`task 'build:image'`);
+  });
+
+  it('quotes targets for PowerShell on Windows', () => {
+    vi.stubGlobal('navigator', { platform: 'Win32', userAgent: 'Windows' });
+    try {
+      expect(makeTargetCommand("foo'bar")).toBe(`make 'foo''bar'`);
+      expect(taskCommand("build'image")).toBe(`task 'build''image'`);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

@@ -81,10 +81,12 @@
     closeGitHistory,
     currentBranchStore,
     gitHistoryTarget,
+    gitHistoryVisible,
     hasGitStore,
     refreshCurrentBranch,
     refreshStagedPaths,
   } from '../lib/git/repo';
+  import { currentProjectKey } from '../lib/stores/project-history';
   import { COMPARE_TAB, isCompareTab } from '../lib/git/compare-id';
   import { commitDiffs, revealCommitDiffInTree } from '../lib/git/commit-diff';
   import { commitDiffOid, isCommitDiffTab } from '../lib/git/commit-diff-id';
@@ -398,6 +400,14 @@
   }
   const canSaveFile = $derived(getActiveFilePath($ui) != null);
   const isSplit = $derived(!!$ui.split);
+  const visibleGitHistory = $derived(
+    gitHistoryVisible($gitHistoryTarget, {
+      projectKey: currentProjectKey(),
+      activePath: getActiveFilePath($ui),
+    })
+      ? $gitHistoryTarget
+      : null,
+  );
   const recentMenuLimit = MAX_RECENT_PROJECTS;
   const recentCloudProjects = $derived(
     recent
@@ -1852,8 +1862,8 @@
       />
     {/if}
     </div>
-    {#if $gitHistoryTarget}
-      {@const target = $gitHistoryTarget}
+    {#if visibleGitHistory}
+      {@const target = visibleGitHistory}
       <div
         class="history-resize"
         role="separator"

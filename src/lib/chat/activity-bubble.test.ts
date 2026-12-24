@@ -14,12 +14,14 @@ import type { DisplaySegment } from '../agent/display-segments';
 import {
   activityActionTime,
   commandOutput,
+  commandRejectedBeforeRun,
   commandStillRunning,
   commandText,
   editPreview,
   formatActivityTime,
   needsBubbleExpand,
   otherActionText,
+  actionLang,
 } from './activity-bubble';
 
 function action(
@@ -95,6 +97,76 @@ describe('commandOutput', () => {
   });
 });
 
+function toolResponse(fields: { exit: number; stdout?: string; stderr?: string; status?: string }): string {
+  const lines = ['<tool_response>'];
+  if (fields.status) lines.push(`  <status>${fields.status}</status>`);
+  lines.push(
+    '  <command>python3 -c hi</command>',
+    '  <cwd>/proj</cwd>',
+    `  <exit_code>${fields.exit}</exit_code>`,
+    `  <stdout><![CDATA[${fields.stdout ?? ''}]]></stdout>`,
+  );
+  if (fields.stderr) lines.push(`  <stderr><![CDATA[${fields.stderr}]]></stderr>`);
+  lines.push('</tool_response>');
+  return lines.join('\n');
+}
+
+describe('commandRejectedBeforeRun', () => {
+  it('hides a tag the client could not parse', () => {
+    expect(
+      commandRejectedBeforeRun(
+        'Error (run_command): tag could not be parsed. Short commands: <run_command command="..."/> on one line.',
+      ),
+    ).toBe(true);
+  });
+
+  it('hides a command that failed bash -n before the shell started it', () => {
+    expect(
+      commandRejectedBeforeRun(
+        toolResponse({
+          exit: 2,
+          stderr:
+            'Syntax check failed (bash -n). The command was not run. Fix the command and send a corrected <run_command>.',
+        }),
+      ),
+    ).toBe(true);
+  });
+
+  it('hides a command sent before the mode switch', () => {
+    expect(
+      commandRejectedBeforeRun(
+        'Error (run_command): сначала переключи режим тегом <switch_mode mode="code|terminal|browser"/>.',
+      ),
+    ).toBe(true);
+  });
+
+  it('hides a security refusal and a skipped follow-up', () => {
+    expect(
+      commandRejectedBeforeRun(
+        toolResponse({
+          exit: 1,
+          stderr: 'Путь «/etc/hosts» вне корня проекта «/proj». Команда не выполнена.',
+        }),
+      ),
+    ).toBe(true);
+    expect(commandRejectedBeforeRun('Skipped: previous run_command failed.')).toBe(true);
+  });
+
+  it('keeps a command that actually ran, a running command, and a pending one', () => {
+    expect(
+      commandRejectedBeforeRun(
+        toolResponse({ exit: 127, stdout: 'zsh: command not found: composer' }),
+      ),
+    ).toBe(false);
+    expect(commandRejectedBeforeRun(toolResponse({ exit: 0, stdout: 'ok' }))).toBe(false);
+    expect(
+      commandRejectedBeforeRun(toolResponse({ exit: 0, stdout: 'added 12 packages', status: 'running' })),
+    ).toBe(false);
+    expect(commandRejectedBeforeRun('')).toBe(false);
+    expect(commandRejectedBeforeRun(undefined)).toBe(false);
+  });
+});
+
 describe('editPreview', () => {
   it('uses the in-memory turn snapshot for counts and rows', () => {
     resetAgentReview();
@@ -128,6 +200,52 @@ describe('editPreview', () => {
     const preview = editPreview(action({ name: 'create_file', path: 'new.ts' }), 'turn-2');
     expect(preview.added).toBe(1);
     expect(preview.deleted).toBe(0);
+  });
+
+  it('turns a SEARCH/REPLACE hunk into a diff when the snapshot is gone', () => {
+    resetAgentReview();
+    const body = [
+      '<<<<<<< SEARCH',
+      '    web: __DIR__.\'/../routes/web.php\',',
+      '    commands: __DIR__.\'/../routes/console.php\',',
+      '    health: \'/up\',',
+      '=======',
+      '    web: __DIR__.\'/../routes/web.php\',',
+      '    api: __DIR__.\'/../routes/api.php\',',
+      '    commands: __DIR__.\'/../routes/console.php\',',
+      '    health: \'/up\',',
+      '>>>>>>> REPLACE',
+    ].join('\n');
+    const preview = editPreview(
+      action({
+        name: 'edit_file',
+        path: 'app/bootstrap/app.php',
+        body,
+        selfClosing: false,
+      }),
+      'missing',
+    );
+    expect(preview.added).toBe(1);
+    expect(preview.deleted).toBe(0);
+    expect(preview.fallback).toBe('');
+    expect(preview.rows.some((row) => row.kind === 'add' && row.text.includes('api.php'))).toBe(true);
+    expect(JSON.stringify(preview)).not.toContain('SEARCH');
+    expect(JSON.stringify(preview)).not.toContain('REPLACE');
+  });
+
+  it('hides an unparsed edit body instead of showing protocol text', () => {
+    resetAgentReview();
+    const preview = editPreview(
+      action({
+        name: 'edit_file',
+        path: 'app/bootstrap/app.php',
+        body: '<<<<<<< SEARCH\nnot a hunk',
+        selfClosing: false,
+      }),
+      'missing',
+    );
+    expect(preview.rows).toEqual([]);
+    expect(preview.fallback).toBe('');
   });
 });
 
@@ -211,5 +329,20 @@ describe('needsBubbleExpand', () => {
       '# Laravel for Agents This page is for AI coding agents that are helping a developer start a new Laravel application. ## How to Proceed - First, check whether the current directory already contains a Laravel application. - If it does, skip installation and move straight to the user requested task.',
     ].join('\n');
     expect(needsBubbleExpand([page])).toBe(true);
+  });
+});
+
+describe('actionLang', () => {
+  it('highlights run_command as bash on this host', () => {
+    expect(actionLang(action({ name: 'run_command', path: 'ls' }))).toBe('bash');
+  });
+
+  it('highlights run_command as powershell on Windows', () => {
+    vi.stubGlobal('navigator', { platform: 'Win32', userAgent: 'Windows' });
+    try {
+      expect(actionLang(action({ name: 'run_command', path: 'Get-ChildItem' }))).toBe('powershell');
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

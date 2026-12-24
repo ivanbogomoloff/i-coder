@@ -757,12 +757,19 @@ export function truncateAfterRunCommand(text: string): string {
   }
   const cmdRe = /<run_command\b/gi;
   let cmd: RegExpExecArray | null;
+  let sawUnparsedCommand = false;
   while ((cmd = cmdRe.exec(text)) !== null) {
     const scan = scanRunCommand(text, cmd.index);
-    if (!scan.ok) continue;
+    if (!scan.ok) {
+      sawUnparsedCommand = true;
+      continue;
+    }
     lastEnd = Math.max(lastEnd, scan.end);
     cmdRe.lastIndex = scan.end;
   }
+  // Keep a malformed tag so parseXmlActions can return a parse error.
+  // Dropping it left a thought-only reply and a false "no action" nudge.
+  if (sawUnparsedCommand) return text;
   if (lastEnd < 0) {
     const start = text.search(/<run_command\b/i);
     return start < 0 ? text : text.slice(0, start);
@@ -1085,7 +1092,7 @@ export function formatToolResponse(fields: ToolResponseFields): string {
     `  <exit_code>${fields.exitCode}</exit_code>`,
   ];
   let stdout = fields.stdout;
-  if (fields.exitCode !== 0 && stdout.trim() === '' && fields.stderr.trim() === '') {
+  if (stdout.trim() === '' && fields.stderr.trim() === '') {
     stdout = '[no output]';
   }
   lines.push(`  <stdout>${cdata(stdout)}</stdout>`);

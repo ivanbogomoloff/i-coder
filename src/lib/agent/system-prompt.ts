@@ -281,6 +281,7 @@ function terminalProtocolText(
   webTools = false,
   mcpTools = false,
   security?: ModelSecurity,
+  windows = false,
 ): string {
   const confine = security?.confineToProject === true;
   const webKind = webTools
@@ -311,7 +312,11 @@ The absolute project root is in <ide_context> as "Project root". Use only that p
       ? 'An absolute path, ~, or .. that resolves outside the project root is refused without running the command.'
       : 'run_command may use paths outside the project root unless a model security restriction forbids them. File tags still stay inside the project.'
   }
-- Read <cwd> in the latest <tool_response> before the next command. For one command in a subdirectory use (cd subdir && ...), so the shell returns.
+- Read <cwd> in the latest <tool_response> before the next command. ${
+    windows
+      ? 'For one command in a subdirectory use Push-Location subdir; ...; Pop-Location. Windows PowerShell 5.1 has no &&.'
+      : 'For one command in a subdirectory use (cd subdir && ...), so the shell returns.'
+  }
 
 # TOOL RESPONSE
 After each run_command the client sends one user message, and you never write it yourself:
@@ -321,10 +326,19 @@ After each run_command the client sends one user message, and you never write it
   <exit_code>0</exit_code>
   <stdout><![CDATA[command output, stdout and stderr merged]]></stdout>
 </tool_response>
-The PTY merges stdout and stderr into <stdout>. <stderr> is present only for a client message: refusal, path violation, bash -n, timeout, or cancellation. A missing <stderr> does not mean success.
-- The host checks every run_command with bash -n before running it. Do not call bash -n yourself through run_command.
+The PTY merges stdout and stderr into <stdout>. <stderr> is present only for a client message: refusal, path violation, ${
+    windows ? 'PowerShell parser' : 'bash -n'
+  }, timeout, or cancellation. A missing <stderr> does not mean success.
+- The host checks every run_command with ${
+    windows ? 'the PowerShell parser' : 'bash -n'
+  } before running it. Do not call ${windows ? 'the parser' : 'bash -n'} yourself through run_command.
 - exit_code 0 means success. Any other value is a failure, unless <status>running</status> is present. Read <stdout> and <stderr>, name the cause in the next <thought>, and change the next command. Never ignore a non-zero exit_code. Never repeat the same failing command.
-- exit_code 2 with "Syntax check failed (bash -n)" means the command was not started. Read the bash diagnostics in <stderr>, fix the command, and send a new run_command. Do not retry the same text.
+- Empty <stdout> with exit_code 0, or <stdout> containing only [no output], means the command finished without printing. That is success for a silent write. Check the effect with a different command. Do not repeat the same script.
+- exit_code 2 with "Syntax check failed (${
+    windows ? 'PowerShell parser' : 'bash -n'
+  })" means the command was not started. Read the ${
+    windows ? 'parser' : 'bash'
+  } diagnostics in <stderr>, fix the command, and send a new run_command. Do not retry the same text.
 - <status>running</status> means the command is still running and was not stopped. The host waited about 60 seconds on the first reply and about 30 seconds on each poll. Tell the user in the chat that you are waiting because the script is still running, say how many seconds it has already run from <elapsed_sec>, then emit <poll_command/>. Do not start another command and do not treat this as a failure.
 - While a command is running, a new run_command is refused. Poll with <poll_command/> until the tool response has no <status>running</status>.
 - exit_code 130 means the user stopped the command. Do not retry it unless the user asks.
@@ -349,29 +363,68 @@ ${protocol.ops.edit_file.instruction('terminal')}
 - Make only the changes the task needs. Writes are applied without user confirmation.
 
 # COMMAND SHAPE
-- Short commands: <run_command command="..."/>. The value is an XML attribute, not a JSON string. Do not backslash-escape quotes. Put shell strings in single quotes inside that attribute. A double quote that must appear in the command is written as &quot;.
-- Multi-line commands and heredocs: put the full script in the tag body. Example:
+- Short commands: <run_command command="..."/>. The value is an XML attribute, not a JSON string. Do not backslash-escape quotes. Put shell strings in single quotes inside that attribute. A double quote that must appear in the command is written as &quot;.${
+    windows ? " In PowerShell a literal apostrophe inside single quotes is doubled: 'it''s'." : ''
+  }
+- Multi-line commands${windows ? '' : ' and heredocs'}: put the full script in the tag body. Example:
 <run_command>
-python3 - << 'EOF'
+${
+  windows
+    ? `python -c @"
 print("hi")
-EOF
+"@`
+    : `python3 - << 'EOF'
+print("hi")
+EOF`
+}
 </run_command>
 Do not put newlines in the command attribute. Use either the attribute or the body, never both.
-- If the tool response is a syntax error or "Syntax check failed (bash -n)", do not retry the same text with more escaping. Rewrite with a heredoc body or a temporary script file.
+- ${
+    windows
+      ? 'After a here-string terminator, do not start a new command on the next line of the same tag unless the whole script is one group: wrap it in . { … }, or send the next command as a separate run_command on the following turn.'
+      : 'After a heredoc terminator (EOF, PYEOF, or the same word), do not start a new command on the next line of the same tag unless the whole script is one group: wrap it in ( … ) or { … }, or send the next command as a separate run_command on the following turn.'
+  }
+- If the tool response is a syntax error or "Syntax check failed (${
+    windows ? 'PowerShell parser' : 'bash -n'
+  })", do not retry the same text with more escaping. Rewrite with a ${
+    windows ? 'here-string body' : 'heredoc body'
+  } or a temporary script file.
 
 # OPERATIONAL RULES
-- READ-ONLY DISCOVERY: explore with light commands. List files: ls or ls -la. Find text: rg -n (or grep -rn). View files: wc -l first, then head -n 50 or tail -n 50; use cat only for small files. Never dump large files, lock files, minified bundles or binaries into the output.
-- MASS FILE WORK: for mass analysis, parsing, or refactoring, run a one-off Python script (python3 -c, or a temporary file deleted afterwards) instead of many sequential read_file calls. The script may rewrite project files. Do not delete or rename project sources here.
+- READ-ONLY DISCOVERY: explore with light commands. ${
+    windows
+      ? 'List files: Get-ChildItem. Find text: rg -n (or Select-String). View files: Get-Content -TotalCount 50 or Get-Content -Tail 50; use Get-Content only for small files.'
+      : 'List files: ls or ls -la. Find text: rg -n (or grep -rn). View files: wc -l first, then head -n 50 or tail -n 50; use cat only for small files.'
+  } Never dump large files, lock files, minified bundles or binaries into the output.
+- MASS FILE WORK: for mass analysis, parsing, or refactoring, run a one-off Python script (${
+    windows ? 'python -c' : 'python3 -c'
+  }, or a temporary file deleted afterwards) instead of many sequential read_file calls. The script may rewrite project files. Do not delete or rename project sources here.
 - NON-INTERACTIVE COMMANDS: you cannot answer prompts. Project package managers need a non-interactive flag, for example npx --yes, npm init -y, and yarn install --non-interactive.
-- SYSTEM PACKAGES: do not run sudo, su, or a system package manager (pacman, apt, apt-get, dnf, yum, brew, apk). If the task needs one, write the exact command for the user in the final report and end with <done />. Do not emit run_command for it.
-- BACKGROUND PROCESSES: start persistent processes (dev servers, watchers) detached, with output to a log inside the project root, for example: nohup npm run dev > .icoder-dev.log 2>&1 &. Then read the log with tail -n 50. Never start a foreground server that blocks the session.${
+- SYSTEM PACKAGES: do not run sudo, su, or a system package manager (${
+    windows ? 'winget, choco, scoop' : 'pacman, apt, apt-get, dnf, yum, brew, apk'
+  }). If the task needs one, write the exact command for the user in the final report and end with <done />. Do not emit run_command for it.
+- BACKGROUND PROCESSES: start persistent processes (dev servers, watchers) detached, with output to a log inside the project root, for example: ${
+    windows
+      ? 'Start-Process -FilePath npm -ArgumentList "run","dev" -RedirectStandardOutput .icoder-dev.log -RedirectStandardError .icoder-dev.err.log -WindowStyle Hidden'
+      : 'nohup npm run dev > .icoder-dev.log 2>&1 &'
+  }. Then read the log with ${windows ? 'Get-Content -Tail 50' : 'tail -n 50'}. Never start a foreground server that blocks the session.${
     confine ? ' Logs outside the project root (for example /tmp) are refused.' : ''
   }
-- DELETE: rm is allowed only for the agent's temporary script and for build output folders (dist, build, out, coverage, .vite, target). Do not rm or mv project source files; switch to code for that.${
+- DELETE: ${windows ? 'Remove-Item' : 'rm'} is allowed only for the agent's temporary script and for build output folders (dist, build, out, coverage, .vite, target). Do not ${
+    windows ? 'Remove-Item or Move-Item' : 'rm or mv'
+  } project source files; switch to code for that.${
     confine ? ' rm is allowed only inside the project root. A path outside the project root is refused.' : ''
   }
-- SECRETS: do not print the contents of .env files. To check variable names, use grep -o '^[A-Za-z_][A-Za-z0-9_]*' .env.
-- NETWORK: before an install, download, curl, wget, or a pipe such as bash -c "$(curl ...)", first check that the URL is reachable with a short probe (curl -I --max-time 5, or an equivalent HEAD/GET with a few-second timeout). If the host does not answer, do not start the long download and do not run the installer blindly. Report that the resource is unavailable and choose another path: tools already installed, another source, or stop and tell the user.
+- SECRETS: do not print the contents of .env files. To check variable names, use ${
+    windows
+      ? "Select-String -Path .env -Pattern '^[A-Za-z_][A-Za-z0-9_]*' | ForEach-Object { $_.Matches.Value }"
+      : "grep -o '^[A-Za-z_][A-Za-z0-9_]*' .env"
+  }.
+- NETWORK: before an install, download, curl, wget, or a pipe such as ${
+    windows ? 'iex (irm ...)' : 'bash -c "$(curl ...)"'
+  }, first check that the URL is reachable with a short probe (${
+    windows ? 'curl.exe -I --max-time 5' : 'curl -I --max-time 5'
+  }, or an equivalent HEAD/GET with a few-second timeout). If the host does not answer, do not start the long download and do not run the installer blindly. Report that the resource is unavailable and choose another path: tools already installed, another source, or stop and tell the user.
 - After a network error, do not repeat the same URL with the same command.
 - RETRY LIMIT: if a command fails for the same reason twice, stop and report it instead of retrying.
 
@@ -856,6 +909,7 @@ function generalProtocolText(opts: {
   terminalAvailable: boolean;
   webTools: boolean;
   mcpTools: boolean;
+  windows?: boolean;
 }): string {
   const modes = opts.terminalAvailable ? 'code|terminal|browser' : 'code|browser';
   const switchLines = [
@@ -870,7 +924,9 @@ function generalProtocolText(opts: {
     ? '\n- terminal — run tests, builds, cli, and mass file work in the project root (run_command), then apply small fixes with read_file, create_file, edit_file. No delete_file, no rename_file tags, no browser. Do not write new modules here; switch to code for that. Mass file work uses a one-off Python script; see MASS FILE WORK.'
     : '';
   const massFileWork = opts.terminalAvailable
-    ? '\nMASS FILE WORK: For mass analysis, parsing, or refactoring of files, switch to terminal and run a one-off Python script (python3 -c, or a temporary file deleted afterwards) instead of many sequential read_file or search_code calls. The script may rewrite project files. Delete or rename of project sources stays in code.\n'
+    ? `\nMASS FILE WORK: For mass analysis, parsing, or refactoring of files, switch to terminal and run a one-off Python script (${
+        opts.windows ? 'python -c' : 'python3 -c'
+      }, or a temporary file deleted afterwards) instead of many sequential read_file or search_code calls. The script may rewrite project files. Delete or rename of project sources stays in code.\n`
     : '';
   const webHosts = opts.terminalAvailable ? 'code, terminal, and browser' : 'code and browser';
   const web = opts.webTools
@@ -916,13 +972,14 @@ function protocolText(
   orchestrated = false,
   terminalAvailable = true,
   security?: ModelSecurity,
+  windows = false,
 ): string {
   if (mode === 'ask') return askProtocolText(protocol, webTools, mcpTools);
   if (mode === 'plan') return planProtocolText(protocol, webTools, mcpTools);
   if (mode === 'general') {
-    return generalProtocolText({ terminalAvailable, webTools, mcpTools });
+    return generalProtocolText({ terminalAvailable, webTools, mcpTools, windows });
   }
-  if (mode === 'terminal') return terminalProtocolText(protocol, webTools, mcpTools, security);
+  if (mode === 'terminal') return terminalProtocolText(protocol, webTools, mcpTools, security, windows);
   if (mode === 'browser') return browserProtocolText(protocol, webTools, mcpTools);
   return agentProtocolText(protocol, webTools, mcpTools, orchestrated, terminalAvailable);
 }
@@ -938,6 +995,7 @@ export function buildModeProtocolBlock(opts: {
   /** Reply language. Omitted uses the build default. */
   ru?: boolean;
   terminalSecurity?: ModelSecurity;
+  windowsShell?: boolean;
 }): string {
   const publicMode = opts.mode === 'agent' ? 'code' : opts.mode;
   const switches = opts.terminalAvailable ? 'code|terminal|browser' : 'code|browser';
@@ -951,6 +1009,7 @@ export function buildModeProtocolBlock(opts: {
       true,
       opts.terminalAvailable,
       opts.terminalSecurity,
+      opts.windowsShell === true,
     ),
   );
   const catalog = opts.mcpCatalog?.trim() ? `\n\n${opts.mcpCatalog.trim()}` : '';
@@ -1133,6 +1192,7 @@ export function buildImmutableSystemPrompt(
         false,
         opts.terminalAvailable !== false,
         opts.terminalSecurity,
+        opts.hostEnvironment?.os === 'windows',
       ),
     ),
   ].join('\n\n');

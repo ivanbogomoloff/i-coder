@@ -38,6 +38,14 @@ const SYSTEM_DIRS: &[&str] = &[
     "/bin",
 ];
 
+#[cfg(windows)]
+const WINDOWS_SYSTEM_DIRS: &[&str] = &[
+    "C:\\Program Files\\Git\\cmd",
+    "C:\\Program Files\\nodejs",
+    "C:\\Program Files\\Go\\bin",
+    "C:\\Program Files\\Docker\\Docker\\resources\\bin",
+];
+
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct HostEnvironment {
@@ -160,10 +168,22 @@ fn search_dirs() -> Vec<PathBuf> {
     dirs.extend(SYSTEM_DIRS.iter().map(PathBuf::from));
     #[cfg(windows)]
     {
+        dirs.extend(WINDOWS_SYSTEM_DIRS.iter().map(PathBuf::from));
         if let Some(program_files) = std::env::var_os("ProgramFiles") {
-            let root = PathBuf::from(program_files);
+            let root = PathBuf::from(&program_files);
             dirs.push(root.join("Docker").join("Docker").join("resources").join("bin"));
             dirs.push(root.join("Git").join("cmd"));
+            dirs.push(root.join("nodejs"));
+            dirs.push(root.join("Go").join("bin"));
+        }
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            let root = PathBuf::from(local);
+            dirs.push(root.join("Programs").join("Python"));
+            dirs.push(root.join("Microsoft").join("WindowsApps"));
+        }
+        if let Some(home) = home_dir() {
+            dirs.push(home.join("AppData").join("Local").join("Programs").join("Python"));
+            dirs.push(home.join("scoop").join("shims"));
         }
     }
     let mut seen = HashSet::new();

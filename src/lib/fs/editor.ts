@@ -210,6 +210,12 @@ function pruneFolderSearchSessions() {
   retainCommitDiffs(open);
 }
 
+function syncGitHistoryWithTabs() {
+  const state = get(ui);
+  const open = [...state.openTabs, ...(state.split?.tabs ?? [])];
+  void import('../git/repo').then((m) => m.dropGitHistoryIfMissing(open));
+}
+
 function clearSplitFields(u: UiState): UiState {
   return { ...u, split: null, focusedPane: 'main' };
 }
@@ -1114,6 +1120,7 @@ export function closeFileTab(path: string, pane?: EditorPaneId) {
   releaseClosedDbTabs(before, get(ui));
   clearAiCompleteTab(path, pane);
   pruneFolderSearchSessions();
+  syncGitHistoryWithTabs();
 }
 
 /**
@@ -1182,6 +1189,7 @@ export function closeOtherFileTabs(path: string, pane?: EditorPaneId) {
   releaseClosedDbTabs(u0, get(ui));
   collapseAiCompleteTo(keepPath);
   pruneFolderSearchSessions();
+  syncGitHistoryWithTabs();
 }
 
 export function closeAllFileTabs() {
@@ -1212,6 +1220,7 @@ export function closeAllFileTabs() {
   releaseClosedDbTabs(before, get(ui));
   clearAllAiComplete();
   pruneFolderSearchSessions();
+  syncGitHistoryWithTabs();
 }
 
 function mapPath(path: string, from: string, to: string): string | null {
@@ -1258,6 +1267,7 @@ export function remapOpenPaths(from: string, to: string) {
   remapSvgPreview(from, to);
   remapPasteMedia(from, to);
   remapImageEdit(from, to);
+  void import('../git/repo').then((m) => m.remapGitHistoryPath(from, to));
   if (/\.(http|rest)$/i.test(from)) {
     void import('../http-client/vars').then(({ remapFileVars }) =>
       import('../stores/project-history').then(({ currentProjectKey }) => {
@@ -1367,6 +1377,7 @@ export function closePathsUnder(path: string) {
     });
   }
   pruneFolderSearchSessions();
+  syncGitHistoryWithTabs();
 }
 
 export function getSelectionText(): string | null {

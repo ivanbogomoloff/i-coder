@@ -1,5 +1,6 @@
 <script lang="ts">
   import { ChevronDown, ChevronUp, Copy } from 'lucide-svelte';
+  import type { Component } from 'svelte';
   import { t } from '../lib/i18n';
   import {
     ACTIVITY_PREVIEW_LINES,
@@ -25,6 +26,8 @@
     headerActionIcon = false,
     time = '',
     timeTitle = '',
+    icon,
+    iconTitle = '',
     onTitle,
     onHeaderAction,
     onDiff,
@@ -44,6 +47,8 @@
     headerActionIcon?: boolean;
     time?: string;
     timeTitle?: string;
+    icon?: Component;
+    iconTitle?: string;
     onTitle?: () => void;
     onHeaderAction?: () => void;
     onDiff?: () => void;
@@ -65,6 +70,12 @@
 
 <article class="activity-bubble" class:expanded class:header-only={!hasBody}>
   <header class="bubble-head">
+    {#if icon}
+      {@const Icon = icon}
+      <span class="bubble-icon" title={iconTitle || title} aria-hidden="true">
+        <Icon size={14} />
+      </span>
+    {/if}
     {#if onTitle}
       <button class="bubble-title" type="button" title={titleHint || title} onclick={onTitle}>
         {title}
@@ -176,6 +187,12 @@
 
   .activity-bubble.header-only .bubble-head {
     border-bottom: 0;
+  }
+
+  .bubble-icon {
+    display: inline-flex;
+    flex-shrink: 0;
+    color: var(--fg-muted);
   }
 
   .bubble-title {

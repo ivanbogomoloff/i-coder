@@ -6,7 +6,8 @@
 import type { ModelSecurity } from '../types';
 import { checkCommandPaths, normalizeAbs, splitShellWords } from './path-guard';
 
-const SHELLS_WITH_C = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh']);
+const SHELLS_WITH_C = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'powershell', 'pwsh']);
+const CD_COMMANDS = new Set(['cd', 'chdir', 'sl', 'set-location']);
 const WRAPPERS = new Set([
   'env',
   'nohup',
@@ -82,7 +83,13 @@ function globSource(glob: string, starMatchesSlash: boolean): string {
 function programBase(name: string): string {
   const posix = name.replace(/\\/g, '/');
   const slash = posix.lastIndexOf('/');
-  return (slash >= 0 ? posix.slice(slash + 1) : posix).toLowerCase();
+  const base = (slash >= 0 ? posix.slice(slash + 1) : posix).toLowerCase();
+  return base.endsWith('.exe') ? base.slice(0, -4) : base;
+}
+
+function isShellCommandFlag(text: string): boolean {
+  const flag = text.toLowerCase();
+  return flag === '-c' || flag === '-command';
 }
 
 function resolveAgainst(cwd: string, candidate: string): string {
@@ -229,9 +236,9 @@ function walkCommand(
       }
     }
 
-    if (word.commandStart && text === 'cd') {
+    if (word.commandStart && CD_COMMANDS.has(text.toLowerCase())) {
       const target = cdOperand(words, i);
-      if (target && target !== '-' && target !== '~' && !target.startsWith('~/')) {
+      if (target && target !== '-' && target !== '~' && !target.startsWith('~/') && !target.startsWith('~\\')) {
         const dest = resolveAgainst(here, target);
         pending = { depth: word.depth, dir: dest };
         const hit = visit({ path: dest });
@@ -250,8 +257,9 @@ function walkCommand(
     const prev = words[i - 1];
     const runsInner =
       !!prev &&
-      ((prev.text === '-c' && SHELLS_WITH_C.has(programBase(words[i - 2]?.text ?? ''))) ||
-        (prev.commandStart && prev.text === 'eval'));
+      ((isShellCommandFlag(prev.text) && SHELLS_WITH_C.has(programBase(words[i - 2]?.text ?? ''))) ||
+        (prev.commandStart && prev.text.toLowerCase() === 'eval') ||
+        (prev.commandStart && prev.text.toLowerCase() === 'invoke-expression'));
     if (runsInner && nesting < MAX_NESTING) {
       const nested = walkCommand(text, here, nesting + 1, visit);
       if (nested) return nested;

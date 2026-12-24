@@ -17,13 +17,18 @@ pub enum Verdict {
 const DANGEROUS: &[&str] = &[
     "chmod", "chown", "chgrp", "dd", "mkfs", "fdisk", "shutdown", "reboot", "halt", "poweroff", "sudo",
     "su", "doas", "killall", "pkill", "eval",
+    "stop-process", "stop-computer", "restart-computer", "format-volume", "invoke-expression",
 ];
 /// Обёртки: команда внутри них стоит на следующей позиции.
 const WRAPPERS: &[&str] = &[
     "env", "nohup", "time", "nice", "command", "exec", "xargs", "builtin", "stdbuf", "timeout",
 ];
-const SHELLS: &[&str] = &["sh", "bash", "zsh", "dash", "ksh"];
-const INTERPRETERS: &[&str] = &["sh", "bash", "zsh", "dash", "ksh", "python", "python3", "perl", "ruby", "node"];
+const SHELLS: &[&str] = &["sh", "bash", "zsh", "dash", "ksh", "powershell", "pwsh"];
+const INTERPRETERS: &[&str] = &[
+    "sh", "bash", "zsh", "dash", "ksh", "python", "python3", "perl", "ruby", "node", "powershell", "pwsh",
+];
+const REMOVE_COMMANDS: &[&str] = &["rm", "del", "erase", "rd", "rmdir", "ri", "remove-item"];
+const CD_COMMANDS: &[&str] = &["cd", "chdir", "sl", "set-location"];
 const DOWNLOADERS: &[&str] = &["curl", "wget"];
 const PACKAGE_MANAGERS: &[&str] = &["npm", "pnpm", "yarn", "bun"];
 const REMOVE_SUBCOMMANDS: &[&str] = &["uninstall", "remove", "rm", "un", "r"];
@@ -54,9 +59,19 @@ pub fn check(command: &str, root: &Path, cwd: &Path) -> Verdict {
     evaluate(command, root, Some(cwd))
 }
 
+/// POSIX shlex съедает `\`. На Windows и в путях `C:\…` удваиваем слэш, чтобы токен сохранил путь.
+fn protect_backslashes(command: &str) -> std::borrow::Cow<'_, str> {
+    if cfg!(windows) || command.contains(":\\") {
+        std::borrow::Cow::Owned(command.replace('\\', "\\\\"))
+    } else {
+        std::borrow::Cow::Borrowed(command)
+    }
+}
+
 fn evaluate(command: &str, root: &Path, cwd: Option<&Path>) -> Verdict {
     let mut reasons: Vec<String> = Vec::new();
-    let (segments, mut unparsed) = split_segments(command);
+    let protected = protect_backslashes(command);
+    let (segments, mut unparsed) = split_segments(&protected);
     let mut names: Vec<String> = Vec::new();
     let mut has_pipe_into = false;
     let mut cwd_stack: Vec<Option<PathBuf>> = vec![cwd.map(normalize_lexical)];
@@ -90,14 +105,14 @@ fn evaluate(command: &str, root: &Path, cwd: Option<&Path>) -> Verdict {
             if segment.join == Join::Pipe && INTERPRETERS.contains(&name.as_str()) {
                 has_pipe_into = true;
             }
-            if name == "rm" && tokens[..idx].iter().any(|token| base_name(token) == "xargs") {
+            if is_remove_command(&name) && tokens[..idx].iter().any(|token| canon_name(token) == "xargs") {
                 // xargs дописывает пути из stdin, их нельзя сверить с корнем.
                 push_reason(&mut reasons, "удаление за пределами проекта: xargs");
             }
             if check_command(&name, &tokens[idx..], root, here.as_deref(), &mut reasons) {
                 unparsed = true;
             }
-            if name == "cd" {
+            if is_cd_command(&name) {
                 pending_cd = Some((segment.depth, cd_destination(&tokens[idx..], here.as_deref())));
             }
         }
@@ -375,7 +390,28 @@ fn is_assignment(token: &str) -> bool {
 }
 
 fn base_name(token: &str) -> String {
-    token.rsplit('/').next().unwrap_or(token).to_string()
+    token.rsplit(['/', '\\']).next().unwrap_or(token).to_string()
+}
+
+fn canon_name(token: &str) -> String {
+    let mut name = base_name(token).to_ascii_lowercase();
+    if let Some(stripped) = name.strip_suffix(".exe") {
+        name = stripped.to_string();
+    }
+    name
+}
+
+fn is_remove_command(name: &str) -> bool {
+    REMOVE_COMMANDS.contains(&name)
+}
+
+fn is_cd_command(name: &str) -> bool {
+    CD_COMMANDS.contains(&name)
+}
+
+fn is_windows_abs(target: &str) -> bool {
+    let bytes = target.as_bytes();
+    bytes.len() >= 3 && bytes[1] == b':' && (bytes[2] == b'\\' || bytes[2] == b'/')
 }
 
 /// Первая токен-команда в сегменте: пропускает присваивания, флаги, числа и обёртки.
@@ -384,7 +420,7 @@ fn command_name(tokens: &[String]) -> Option<(usize, String)> {
         if is_assignment(token) || token.starts_with('-') || token.parse::<f64>().is_ok() {
             continue;
         }
-        let name = base_name(token);
+        let name = canon_name(token);
         if WRAPPERS.contains(&name.as_str()) {
             continue;
         }
@@ -404,7 +440,7 @@ fn check_command(
     if DANGEROUS.contains(&name) {
         push_reason(reasons, &format!("команда «{name}»"));
     }
-    if name == "rm" {
+    if is_remove_command(name) {
         for target in rm_operands(tokens) {
             let outside = match resolve_against(target, cwd) {
                 Some(path) => !is_inside(&path, root),
@@ -418,7 +454,10 @@ fn check_command(
     let rest = &tokens[1..];
 
     if SHELLS.contains(&name) {
-        if let Some(pos) = rest.iter().position(|t| t == "-c") {
+        if let Some(pos) = rest.iter().position(|t| {
+            let flag = t.to_ascii_lowercase();
+            flag == "-c" || flag == "-command" || flag == "-c:"
+        }) {
             if let Some(inner) = rest.get(pos + 1) {
                 match evaluate(inner, root, cwd) {
                     Verdict::Ask(inner_reasons) => {
@@ -471,7 +510,7 @@ fn check_redirects(tokens: &[String], root: &Path, reasons: &mut Vec<String>) {
         } else {
             after.to_string()
         };
-        if target.starts_with('&') || target == "/dev/null" {
+        if target.starts_with('&') || target == "/dev/null" || target.eq_ignore_ascii_case("nul") {
             continue;
         }
         if is_outside(&target, root) {
@@ -532,7 +571,7 @@ fn resolve_against(target: &str, cwd: Option<&Path>) -> Option<PathBuf> {
     if target.is_empty() || is_unclear(target) {
         return None;
     }
-    if target.starts_with('/') {
+    if target.starts_with('/') || is_windows_abs(target) {
         return Some(normalize_lexical(Path::new(target)));
     }
     Some(normalize_lexical(&cwd?.join(target)))
@@ -568,11 +607,16 @@ fn is_outside(target: &str, root: &Path) -> bool {
     if target.starts_with('~') {
         return true;
     }
-    if target.split('/').any(|part| part == "..") {
+    if target.split(['/', '\\']).any(|part| part == "..") {
         return true;
     }
     if target.starts_with('/') {
         return !Path::new(target).starts_with(root);
+    }
+    if is_windows_abs(target) {
+        let path = target.replace('\\', "/").to_ascii_lowercase();
+        let root_s = root.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
+        return path != root_s && !path.starts_with(&(root_s.clone() + "/"));
     }
     false
 }
@@ -731,5 +775,21 @@ mod tests {
             Verdict::Unparsed
         );
         assert!(!ask("echo \"unterminated"));
+    }
+
+    #[test]
+    fn windows_remove_and_drive_paths() {
+        assert!(allow("Remove-Item dist"));
+        assert!(allow("del go.sum"));
+        assert!(ask("Remove-Item C:\\Windows\\x"));
+        assert!(ask("del C:\\Temp\\x"));
+        assert!(ask("Stop-Process -Name node"));
+        assert!(ask("Invoke-Expression Get-Date"));
+        match check("Remove-Item C:\\Windows\\x", Path::new(ROOT), Path::new(ROOT)) {
+            Verdict::Ask(reasons) => {
+                assert!(reasons.iter().any(|reason| reason.contains("C:\\Windows\\x")));
+            }
+            Verdict::Allow | Verdict::Unparsed => panic!("должно спросить"),
+        }
     }
 }

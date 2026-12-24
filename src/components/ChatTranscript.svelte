@@ -79,6 +79,7 @@
   import {
     actionLang,
     commandOutput,
+    commandRejectedBeforeRun,
     commandStillRunning,
     commandText,
     editPreview,
@@ -589,7 +590,19 @@
     return buildAnswerDisplayItems(turn, (m) => visibleSegments(m.content, !!m.planReply));
   });
 
-  const liveGroups = $derived(buildActivityGroups(liveActivityItems));
+  function activityItemsForDisplay(items: AnswerDisplayItem[]): AnswerDisplayItem[] {
+    return items.filter((item) => {
+      if (item.kind === 'action' && item.seg.name === 'run_command') {
+        return !commandRejectedBeforeRun(item.result?.content);
+      }
+      if (item.kind === 'tool' && item.message.toolName === 'run_command') {
+        return !commandRejectedBeforeRun(item.message.content);
+      }
+      return true;
+    });
+  }
+
+  const liveGroups = $derived(buildActivityGroups(activityItemsForDisplay(liveActivityItems)));
 
   const activityLine = $derived.by(() => {
     if (!busy) return null;
@@ -599,7 +612,7 @@
       return latestActivityStatus(actionsOf(visibleSegments(streaming, false)));
     }
     return latestActivityStatus(
-      liveActivityItems.flatMap((item) =>
+      activityItemsForDisplay(liveActivityItems).flatMap((item) =>
         item.kind === 'action' ? [{ name: item.seg.name, path: item.seg.path }] : [],
       ),
     );
@@ -817,6 +830,9 @@
               return false;
             }
             if (seg.name === 'poll_command') return false;
+            if (seg.name === 'run_command' && commandRejectedBeforeRun(block.result?.content)) {
+              return false;
+            }
             return true;
           })}
           {#if visibleBlocks.length || groupThoughts.length}
@@ -843,6 +859,8 @@
                   turnId &&
                   agentTurnDiff(turnId, filePath)
                 )}
+                {@const BubbleIcon = actionIcon(seg.name)}
+                {@const bubbleIconTitle = actionTip(seg.name, seg.incomplete)}
                 {#if group.kind === 'switch'}
                   {@const Icon = actionIcon(seg.name)}
                   <div class="file-action-row flat">
@@ -854,7 +872,8 @@
                 {:else if group.kind === 'edit'}
                   {@const preview = editPreview(seg, turnId)}
                   {@const created = seg.name === 'create_file' && !!preview.fallback}
-                  {@const editText = created || !preview.rows.length ? preview.fallback : ''}
+                  {@const hunkEdit = seg.name === 'edit_file' || seg.name === 'edit_script'}
+                  {@const editText = created ? preview.fallback : hunkEdit || preview.rows.length ? '' : preview.fallback}
                   <ChatActivityBubble
                     title={seg.path || actionTip(seg.name, seg.incomplete)}
                     titleHint={seg.path}
@@ -865,10 +884,12 @@
                     path={filePath}
                     diffRows={created ? [] : preview.rows}
                     canExpand={needsBubbleExpand([
-                      created || !preview.rows.length
+                      created || (!hunkEdit && !preview.rows.length)
                         ? editText
                         : preview.rows.map((row) => row.text).join('\n'),
                     ])}
+                    icon={BubbleIcon}
+                    iconTitle={bubbleIconTitle}
                     time={activityTimeLabel(block.at)}
                     timeTitle={activityTimeTitle(block.at)}
                     onTitle={filePath ? () => openPath(pathToOpen(filePath)) : undefined}
@@ -883,12 +904,14 @@
                     title={$t('chat.tool.runCommand')}
                     titleHint={command}
                     code={command}
-                    language="bash"
+                    language={actionLang(seg)}
                     {output}
                     status={running ? $t('chat.activity.commandRunning') : ''}
                     canExpand={needsBubbleExpand([command, output])}
                     headerActionLabel={$t('chat.action.copy')}
                     headerActionIcon
+                    icon={BubbleIcon}
+                    iconTitle={bubbleIconTitle}
                     time={activityTimeLabel(block.at)}
                     timeTitle={activityTimeTitle(block.at)}
                     onHeaderAction={() => void copyReviewedCommand(command)}
@@ -918,6 +941,8 @@
                       title={bubbleTitle}
                       titleHint={bubbleTitle}
                       status={keepExploreErrors ? exploreErrorStatus(block.result?.content) : ''}
+                      icon={BubbleIcon}
+                      iconTitle={bubbleIconTitle}
                       time={activityTimeLabel(block.at)}
                       timeTitle={activityTimeTitle(block.at)}
                       onTitle={openBubble}
@@ -931,6 +956,8 @@
                       language={actionLang(seg)}
                       path={filePath}
                       canExpand={needsBubbleExpand([payload])}
+                      icon={BubbleIcon}
+                      iconTitle={bubbleIconTitle}
                       time={activityTimeLabel(block.at)}
                       timeTitle={activityTimeTitle(block.at)}
                       onTitle={openBubble}
@@ -958,7 +985,7 @@
             !keepTurnHistory && isFinalAssistantMessage(m),
           ),
         )}
-        {@const groups = buildActivityGroups(items)}
+        {@const groups = buildActivityGroups(activityItemsForDisplay(items))}
         {@const textItems = textItemsOf(items)}
         {@const streamText = attachStream
           ? textSegments(answerVisibleSegments(streaming, mode === 'plan', true))
@@ -1202,7 +1229,9 @@
           {@const segs = visibleSegments(m.content, !!m.planReply && !errorAfter)}
           {@const texts = textSegments(segs)}
           {@const groups = buildActivityGroups(
-            buildAnswerDisplayItems(messageWithFollowingTools(m), () => segs),
+            activityItemsForDisplay(
+              buildAnswerDisplayItems(messageWithFollowingTools(m), () => segs),
+            ),
           )}
           {@const timeLabel = formatMsgTime(m.createdAt)}
           {@const soloThoughts = segs.flatMap((seg) =>
@@ -1282,9 +1311,11 @@
         {:else if m.role === 'tool' && (!liveTurnIds.has(m.id) || errorEndedTurn) && !toolCoveredByAssistantFallback(gi)}
           {@const errorAfter = errorFollowsDisplaySingle(displayGroups, gi) || errorEndedTurn}
           {@const toolGroups = buildActivityGroups(
-            buildAnswerDisplayItems([m], () => []),
+            activityItemsForDisplay(buildAnswerDisplayItems([m], () => [])),
           )}
-          {#if shouldRenderToolSingle({ groupCount: toolGroups.length, errorAfter, message: m })}
+          {@const hideRejectedCommand =
+            m.toolName === 'run_command' && commandRejectedBeforeRun(m.content)}
+          {#if !hideRejectedCommand && shouldRenderToolSingle({ groupCount: toolGroups.length, errorAfter, message: m })}
             <div class="msg assistant">
               <div class="role">{$t('chat.role.steps')}</div>
               {#if toolGroups.length}
@@ -1296,11 +1327,14 @@
                   true,
                 )}
               {:else}
+                {@const ToolIcon = actionIcon(m.toolName ?? '')}
                 <ChatActivityBubble
                   title={toolLabel(m.toolName, m.content)}
                   titleHint={m.content}
                   code={m.content}
                   canExpand={needsBubbleExpand([m.content])}
+                  icon={ToolIcon}
+                  iconTitle={toolLabel(m.toolName, m.content)}
                 />
               {/if}
             </div>

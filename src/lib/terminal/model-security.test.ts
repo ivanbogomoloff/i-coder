@@ -46,6 +46,7 @@ describe('checkRunCommandSecurity', () => {
     expect(check('ssh host', security)).toContain('ssh');
     expect(check('/bin/ssh host', security)).toContain('ssh');
     expect(check('/usr/bin/ssh host', security)).toContain('ssh');
+    expect(check('C:\\Windows\\System32\\ssh.exe host', security)).toContain('ssh');
     expect(check('ls', security)).toBeNull();
   });
 

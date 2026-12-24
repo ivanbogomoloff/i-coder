@@ -57,6 +57,13 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 objc2 = "0.6.5"
 objc2-web-kit = { version = "0.3.2", default-features = false, features = ["WKWebViewConfiguration"] }
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Threading",
+] }
+
 [features]
 default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"]

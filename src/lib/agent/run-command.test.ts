@@ -186,6 +186,22 @@ describe('truncateAfterRunCommand', () => {
       `<thought>x</thought>\n${cmd}`,
     );
   });
+
+  it('keeps an unparsed run_command so the parser can report the error', () => {
+    const broken = '<thought>clean env</thought>\n<run_command command="ls -la';
+    expect(truncateAfterRunCommand(broken)).toBe(broken);
+    const parsed = parseXmlActions(truncateAfterRunCommand(broken));
+    expect(parsed.actions).toEqual([]);
+    expect(parsed.parseErrors[0]?.content).toContain('could not be parsed');
+  });
+
+  it('keeps an unclosed heredoc body instead of dropping it to thought-only', () => {
+    const broken =
+      "<thought>run script</thought>\n<run_command>\npython3 - << 'EOF'\nprint(1)\nEOF";
+    expect(truncateAfterRunCommand(broken)).toBe(broken);
+    const parsed = parseXmlActions(truncateAfterRunCommand(broken));
+    expect(parsed.parseErrors[0]?.content).toContain('could not be parsed');
+  });
 });
 
 describe('<tool_response> format', () => {
@@ -213,6 +229,19 @@ describe('<tool_response> format', () => {
       stderr: '',
     });
     expect(xml).toContain('<exit_code>1</exit_code>');
+    expect(xml).toContain('<stdout><![CDATA[[no output]]]></stdout>');
+    expect(xml).not.toContain('<stderr>');
+  });
+
+  it('marks a successful command that produced no output', () => {
+    const xml = formatToolResponse({
+      command: 'python3 - << \'EOF\'\npass\nEOF',
+      cwd: '/tmp/proj',
+      exitCode: 0,
+      stdout: '',
+      stderr: '',
+    });
+    expect(xml).toContain('<exit_code>0</exit_code>');
     expect(xml).toContain('<stdout><![CDATA[[no output]]]></stdout>');
     expect(xml).not.toContain('<stderr>');
   });

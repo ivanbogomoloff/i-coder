@@ -6,7 +6,8 @@
 
 /** Device files that shell redirects use all the time. */
 const ALLOWED_DEVICES = new Set(['/dev/null', '/dev/stdin', '/dev/stdout', '/dev/stderr']);
-const SHELLS_WITH_C = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh']);
+const SHELLS_WITH_C = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'powershell', 'pwsh']);
+const CD_COMMANDS = new Set(['cd', 'chdir', 'sl', 'set-location']);
 const MAX_NESTING = 3;
 
 type Join = 'start' | 'seq' | 'pipe' | 'break';
@@ -123,6 +124,18 @@ function stripRedirect(text: string): string {
   return text.replace(/^[0-9]*[<>]+&?/, '');
 }
 
+function programBaseName(name: string): string {
+  const posix = name.replace(/\\/g, '/');
+  const slash = posix.lastIndexOf('/');
+  const base = (slash >= 0 ? posix.slice(slash + 1) : posix).toLowerCase();
+  return base.endsWith('.exe') ? base.slice(0, -4) : base;
+}
+
+function isShellCommandFlag(text: string): boolean {
+  const flag = text.toLowerCase();
+  return flag === '-c' || flag === '-command';
+}
+
 function isAbsolutePath(p: string): boolean {
   return p.startsWith('/') || /^[a-zA-Z]:[\\/]/.test(p);
 }
@@ -164,7 +177,13 @@ function checkWord(
   root: string,
   cwd: string,
 ): string | null {
-  if (text === '~' || text.startsWith('~/') || /\$\{?(HOME|OLDPWD)\}?/.test(text)) {
+  if (
+    text === '~' ||
+    text.startsWith('~/') ||
+    text.startsWith('~\\') ||
+    /\$\{?(HOME|OLDPWD)\}?/.test(text) ||
+    /\$\{?env:(USERPROFILE|HOME)\}?/i.test(text)
+  ) {
     return outsideMessage(text, rootRaw);
   }
   let candidate = text;
@@ -209,7 +228,9 @@ function cdDestination(target: string, here: string, root: string): string | 'ou
     target === '-' ||
     target === '~' ||
     target.startsWith('~/') ||
-    /\$\{?(HOME|OLDPWD)\}?/.test(target)
+    target.startsWith('~\\') ||
+    /\$\{?(HOME|OLDPWD)\}?/.test(target) ||
+    /\$\{?env:(USERPROFILE|HOME)\}?/i.test(target)
   ) {
     return 'outside';
   }
@@ -235,9 +256,9 @@ function checkWords(words: Word[], rootRaw: string, root: string, cwd: string, n
     const text = stripRedirect(word.text);
     if (!text) continue;
 
-    if (word.commandStart && text === 'cd') {
+    if (word.commandStart && CD_COMMANDS.has(text.toLowerCase())) {
       const target = cdOperand(words, i);
-      if (!target || target === '-' || target === '~' || target.startsWith('~/')) {
+      if (!target || target === '-' || target === '~' || target.startsWith('~/') || target.startsWith('~\\')) {
         return (
           `«cd» без пути или «cd -» может вывести терминал вне корня проекта «${rootRaw}». ` +
           'Команда не выполнена. Укажите относительный путь внутри проекта.'
@@ -255,8 +276,9 @@ function checkWords(words: Word[], rootRaw: string, root: string, cwd: string, n
     const prev = words[i - 1];
     const runsInner =
       !!prev &&
-      ((prev.text === '-c' && SHELLS_WITH_C.has(words[i - 2]?.text ?? '')) ||
-        (prev.commandStart && prev.text === 'eval'));
+      ((isShellCommandFlag(prev.text) && SHELLS_WITH_C.has(programBaseName(words[i - 2]?.text ?? ''))) ||
+        (prev.commandStart && prev.text.toLowerCase() === 'eval') ||
+        (prev.commandStart && prev.text.toLowerCase() === 'invoke-expression'));
     if (runsInner && nesting < MAX_NESTING) {
       const nested = checkWords(splitShellWords(text), rootRaw, root, here, nesting + 1);
       if (nested) return nested;
