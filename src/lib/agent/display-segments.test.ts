@@ -272,6 +272,16 @@ describe('parseDisplaySegments: orphan closing tags', () => {
   });
 });
 
+describe('parseDisplaySegments: plan_questions', () => {
+  it('consumes the question block as a protocol tag, not as chat text', () => {
+    const segs = parseDisplaySegments(
+      'Черновик.\n<plan_questions>\n  <question id="q1"><prompt>Объём?</prompt></question>\n</plan_questions>',
+    );
+    expect(segs.some((s) => s.kind === 'text' && s.body.includes('plan_questions'))).toBe(false);
+    expect(segs.some((s) => s.kind === 'action' && s.name === 'plan_questions')).toBe(true);
+  });
+});
+
 describe('parseDisplaySegments: http_request', () => {
   it('shows a request tag as an action', () => {
     const segs = parseDisplaySegments(

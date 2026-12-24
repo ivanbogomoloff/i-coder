@@ -11,6 +11,7 @@ import type {
   ChatMode,
   ProviderId,
 } from '../types';
+import { normalizePlanQuestions } from '../agent/plan-questions';
 import {
   defaultProxyUrlFor,
   createIcoderLiteBuiltinModel,
@@ -224,7 +225,15 @@ export function normalizePlan(raw: unknown): PersistedPlan | null {
       ? statusRaw
       : 'ready';
   const id = typeof p.id === 'string' && p.id.trim() ? p.id.trim() : undefined;
-  return { ...(id ? { id } : {}), markdown: p.markdown, tasks, status };
+  const questions = normalizePlanQuestions(p.questions);
+  if (questions?.length && status === 'ready') status = 'drafting';
+  return {
+    ...(id ? { id } : {}),
+    markdown: p.markdown,
+    tasks,
+    status,
+    ...(questions?.length ? { questions } : {}),
+  };
 }
 
 /** Portable slice: models + active selection only (no chat / workspace). */

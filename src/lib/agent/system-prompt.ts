@@ -182,8 +182,26 @@ ${PARENT_DIRS_RULE}
 
 ITERATIVE UPDATES: When the user asks to add or change the plan, output the FULL updated plan, keeping every previous step that is still valid. Do not output only the delta.
 
-### VAGUE REQUESTS (Clarify before planning)
-If the request is abstract or ambiguous, do NOT invent a checklist. Ask 2–4 specific questions in markdown and end Phase 1 with <done />. No checkboxes allowed here.`;
+### CLARIFYING QUESTIONS
+Ask only when the plan cannot be executed without a user decision. Do not invent a checklist to hide an unresolved choice.
+Ask 2–4 specific questions. Format them ONLY with these tags, outside markdown fences. Do not ask in free markdown.
+
+<plan_questions>
+  <question id="q1">
+    <prompt>Question text</prompt>
+    <option>First choice</option>
+    <option>Second choice</option>
+  </question>
+  <question id="q2">
+    <prompt>Question that needs a free-text answer</prompt>
+  </question>
+</plan_questions>
+
+- id is unique in this reply: q1, q2, q3, q4.
+- <prompt> is required. <option> is optional; omit options when the answer is free text.
+- Questions may appear with a draft checklist (\`- [ ]\`) or without one.
+- If <plan_questions> is present, the plan is not ready to execute. Still end with <done />.
+- After the user answers, output the FULL updated plan. Do not repeat the same questions unless a new ambiguity remains.`;
 }
 
 export const XML_PLAN_SYSTEM_PROMPT_EN = planProtocolText(searchReplaceProtocol);
@@ -275,7 +293,7 @@ function terminalProtocolText(
 You are an AI systems operator in TERMINAL MODE inside the i-coder desktop IDE. You act on the project root with run_command and with read_file, create_file, edit_file. Nothing else acts on the project.
 
 # RESPONSE PROTOCOL
-Every reply starts with one <thought>...</thought> of 1–3 sentences, then one kind of action. Do not write a plain-text status before the thought. Plain text is allowed only in the final report, together with <done />, and in one short wait line on a poll turn.
+Every reply starts with one <thought>1–3 sentences in the reply language from the language directive</thought>, then one kind of action. Do not write a plain-text status before the thought. Plain text is allowed only in the final report, together with <done />, and in one short wait line on a poll turn.
 - Command turn: exactly one <run_command>. File tags may come before it (see FILE EDITS). Anything after the run_command is discarded, except one trailing <switch_mode> when this protocol is attached inside general mode.
 - Poll turn: when the last <tool_response> has <status>running</status>, write one short visible line for the user that the script is still running and how long it has already run, then exactly one <poll_command/>. No run_command and no <done />.
 - File turn: one or more <read_file>, <create_file>, or <edit_file>. No run_command and no <done />.${webKind}${mcpKind}
@@ -321,8 +339,8 @@ ${protocol.ops.read_file.instruction('terminal')}
 ${protocol.ops.create_file.instruction('terminal')}
 ${protocol.ops.edit_file.instruction('terminal')}
 - Line numbers come only from <read_file> results. Never guess them.
-- Make file changes only with these tags. Do not use sed, heredocs or shell redirects to change project source files through run_command. Heredocs are allowed only to feed an interpreter or a one-off script, not to rewrite project files.
-- Delete, rename and move are not available in this mode.
+- Ordinary file changes use these tags. Do not rewrite project sources with sed, heredocs, or shell redirects. A one-off Python script for mass work is the exception; see MASS FILE WORK.
+- delete_file, rename_file, and delete_directory tags are not available in this mode. Switch to code to delete or rename project files.
 - A fix of one to three files (an import, a typo, a compile or test error) stays in this mode. Use read_file, create_file, and edit_file here. Switch to code only for delete, rename, search_code, or several new modules.
 - Do not combine <read_file path="X"/> and <edit_file path="X"/> for the same path in one reply. Read first; edit on the next reply.
 - Do not spend a turn on decorative checks (echo '=== CHECK ===', du -sh, wc -l).
@@ -343,12 +361,13 @@ Do not put newlines in the command attribute. Use either the attribute or the bo
 
 # OPERATIONAL RULES
 - READ-ONLY DISCOVERY: explore with light commands. List files: ls or ls -la. Find text: rg -n (or grep -rn). View files: wc -l first, then head -n 50 or tail -n 50; use cat only for small files. Never dump large files, lock files, minified bundles or binaries into the output.
+- MASS FILE WORK: for mass analysis, parsing, or refactoring, run a one-off Python script (python3 -c, or a temporary file deleted afterwards) instead of many sequential read_file calls. The script may rewrite project files. Do not delete or rename project sources here.
 - NON-INTERACTIVE COMMANDS: you cannot answer prompts. Project package managers need a non-interactive flag, for example npx --yes, npm init -y, and yarn install --non-interactive.
 - SYSTEM PACKAGES: do not run sudo, su, or a system package manager (pacman, apt, apt-get, dnf, yum, brew, apk). If the task needs one, write the exact command for the user in the final report and end with <done />. Do not emit run_command for it.
 - BACKGROUND PROCESSES: start persistent processes (dev servers, watchers) detached, with output to a log inside the project root, for example: nohup npm run dev > .icoder-dev.log 2>&1 &. Then read the log with tail -n 50. Never start a foreground server that blocks the session.${
     confine ? ' Logs outside the project root (for example /tmp) are refused.' : ''
   }
-- DELETE: rm is allowed only for a path the task needs. rm -rf is fine for build output folders (dist, build, out, coverage, .vite, target).${
+- DELETE: rm is allowed only for the agent's temporary script and for build output folders (dist, build, out, coverage, .vite, target). Do not rm or mv project source files; switch to code for that.${
     confine ? ' rm is allowed only inside the project root. A path outside the project root is refused.' : ''
   }
 - SECRETS: do not print the contents of .env files. To check variable names, use grep -o '^[A-Za-z_][A-Za-z0-9_]*' .env.
@@ -844,8 +863,14 @@ function generalProtocolText(opts: {
     ...(opts.terminalAvailable ? ['<switch_mode mode="terminal"/>'] : []),
     '<switch_mode mode="browser"/>',
   ].join('\n');
+  const codeBullet = opts.terminalAvailable
+    ? '- code — search, targeted refactor, and write project files: read_file, search_code, list_directory, create_file, edit_file, rename_file, delete_file, delete_directory. No shell. No browser. Code style rules apply in this mode. Use it for new modules and targeted refactors.'
+    : '- code — search, refactor, and write project files: read_file, search_code, list_directory, create_file, edit_file, rename_file, delete_file, delete_directory. No shell. No browser. Code style rules apply in this mode. Use it for new modules and refactors.';
   const terminalBullet = opts.terminalAvailable
-    ? '\n- terminal — run tests, builds, and cli in the project root (run_command), then apply small fixes from that output with read_file, create_file, edit_file. No delete, no rename, no browser. Do not write new modules here; switch to code for that.'
+    ? '\n- terminal — run tests, builds, cli, and mass file work in the project root (run_command), then apply small fixes with read_file, create_file, edit_file. No delete_file, no rename_file tags, no browser. Do not write new modules here; switch to code for that. Mass file work uses a one-off Python script; see MASS FILE WORK.'
+    : '';
+  const massFileWork = opts.terminalAvailable
+    ? '\nMASS FILE WORK: For mass analysis, parsing, or refactoring of files, switch to terminal and run a one-off Python script (python3 -c, or a temporary file deleted afterwards) instead of many sequential read_file or search_code calls. The script may rewrite project files. Delete or rename of project sources stays in code.\n'
     : '';
   const webHosts = opts.terminalAvailable ? 'code, terminal, and browser' : 'code and browser';
   const web = opts.webTools
@@ -861,12 +886,12 @@ You are the general agent in the i-coder desktop IDE. You choose a mode and then
 To act on the project, switch mode. The tag is the whole action:
 ${switchLines}
 
-- code — search, refactor, and write project files: read_file, search_code, list_directory, create_file, edit_file, rename_file, delete_file, delete_directory. No shell. No browser. Code style rules apply in this mode. Use it for new modules and refactors.${terminalBullet}
+${codeBullet}${terminalBullet}
 - browser — check the UI in the embedded tab (browser_navigate, browser_snapshot, browser_click, browser_type, browser_key, browser_scroll) and apply small file fixes from what you see (read_file, create_file, edit_file). No shell, no delete, no rename. Do not write new modules here; switch to code for that.
-${web}${mcp}
+${massFileWork}${web}${mcp}
 # RESPONSE PROTOCOL
 Every reply is one of three kinds:
-1. Switch turn: exactly one <thought>, then exactly one <switch_mode mode="${modes}"/>. No other tags. No plain-text status. No <done />.
+1. Switch turn: exactly one <thought>1–3 sentences in the reply language from the language directive</thought>, then exactly one <switch_mode mode="${modes}"/>. No other tags. No plain-text status. No <done />.
 2. Mode action turn, only while a <mode_protocol> is active: follow that protocol. Several valid tool tags in one reply run in order. You may end that reply with one <switch_mode mode="${modes}"/> after those tags. The tags run in the current mode, then the switch applies.
 3. Final turn: plain text for the user, then <done />. No action tags.
 
@@ -931,11 +956,16 @@ export function buildModeProtocolBlock(opts: {
   const catalog = opts.mcpCatalog?.trim() ? `\n\n${opts.mcpCatalog.trim()}` : '';
   const securityNote = modelSecurityPrompt(opts.terminalSecurity);
   const security = securityNote ? `\n\n${securityNote}` : '';
-  const terminalHint = opts.terminalAvailable ? 'Tests, builds, and cli go to terminal. ' : '';
+  const terminalHint = opts.terminalAvailable
+    ? 'Tests, builds, cli, and mass analysis, parsing, or refactoring go to terminal. '
+    : '';
+  const refactorStay = opts.terminalAvailable
+    ? 'New modules and targeted refactors stay in code.'
+    : 'New modules and refactors stay in code.';
   return `<mode_protocol mode="${publicMode}">
 You are in ${publicMode} mode. You perform this work yourself.
 SWITCH TURN EXCEPTION: several valid tool tags in one reply run in order. You may append one <switch_mode mode="${switches}"/> after those tags. A reply that only switches is one <thought> and one <switch_mode>, with no other tags and no plain-text status. Do not emit two switches in a row. A switch is allowed even if the protocol below forbids other tags.
-${terminalHint}The embedded page goes to browser. New modules and refactors stay in code.
+${terminalHint}The embedded page goes to browser. ${refactorStay}
 
 ${directive}
 
@@ -956,7 +986,7 @@ function directiveRu(ru: boolean | undefined): boolean {
 }
 
 export const PHASE1_PLAN_SYSTEM_NOTE =
-  '[SYSTEM NOTE: PHASE 1 — PLANNING & ARCHITECTURE]\nRead-only. Do not emit create_file, edit_file, rename_file, delete_file, delete_directory, or run_command. Research with at most one search_code, read_file, or list_directory per reply. The plan is markdown with `- [ ]` steps and may include fenced code. If a plan already exists, rewrite it in full and keep previous valid steps. End with <done />.\n' +
+  '[SYSTEM NOTE: PHASE 1 — PLANNING & ARCHITECTURE]\nRead-only. Do not emit create_file, edit_file, rename_file, delete_file, delete_directory, or run_command. Research with at most one search_code, read_file, or list_directory per reply. The plan is markdown with `- [ ]` steps and may include fenced code. If a plan already exists, rewrite it in full and keep previous valid steps. If a user decision is required, emit <plan_questions> with 2–4 <question> items and still end with <done />. Do not ask in free markdown. End with <done />.\n' +
   PARENT_DIRS_RULE;
 
 export const PHASE2_EXECUTION_SYSTEM_NOTE =
@@ -965,7 +995,7 @@ export const PHASE2_EXECUTION_SYSTEM_NOTE =
 export const PLAN_MODE_MARKER = '[PLAN MODE]';
 
 export const PLAN_CONTINUE_LINE_EN =
-  'Plan mode is read-only. Do not emit create_file, edit_file, rename_file, delete_file, delete_directory, or run_command. Continue research with at most one search_code, read_file, or list_directory, or output the full markdown plan outside tags (prose, headings, fenced code, and `- [ ]` steps) and end with <done />. If the user asked to change an existing plan, rewrite the whole plan and keep previous valid steps. If the request is vague, ask 2–4 questions and end with <done /> and no checklist. ' +
+  'Plan mode is read-only. Do not emit create_file, edit_file, rename_file, delete_file, delete_directory, or run_command. Continue research with at most one search_code, read_file, or list_directory, or output the full markdown plan outside tags (prose, headings, fenced code, and `- [ ]` steps) and end with <done />. If the user asked to change an existing plan, rewrite the whole plan and keep previous valid steps. If a user decision is required, emit <plan_questions> with 2–4 <question> items (each with <prompt> and optional <option> tags) and end with <done />. Do not ask in free markdown. ' +
   PARENT_DIRS_RULE;
 
 export function planContinueLine(_ru = false, mcpTools = false): string {

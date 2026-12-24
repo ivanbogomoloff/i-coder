@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick, untrack } from 'svelte';
+  import { onDestroy, tick, untrack } from 'svelte';
   import { t } from '../lib/i18n';
   import {
     ArrowUpRight,
@@ -19,6 +19,7 @@
   import { getWorkspace } from '../lib/fs/store';
   import { getPasteMedia, isPasteTab, setPasteMedia } from '../lib/fs/paste-tab';
   import { mimeForPath, type MediaViewerKind } from '../lib/fs/preview';
+  import { mediaPlaybackSrc, mediaPlaybackUrl } from '../lib/fs/media-url';
   import {
     applyColorToAlpha,
     applyGrayscale,
@@ -87,6 +88,16 @@
   let loadedKey = '';
   let inflightKey = '';
   let loadGen = 0;
+  let liveBlobUrl: string | null = null;
+
+  function adoptBlobUrl(next: string | null) {
+    if (liveBlobUrl && liveBlobUrl !== next) URL.revokeObjectURL(liveBlobUrl);
+    liveBlobUrl = next;
+  }
+
+  onDestroy(() => {
+    adoptBlobUrl(null);
+  });
 
   $effect(() => {
     const currentPath = path;
@@ -108,49 +119,53 @@
         dragStart = null;
         undoStack = [];
         undoLen = 0;
+        error = null;
+      });
+    } else {
+      untrack(() => {
+        error = null;
       });
     }
 
-    let objectUrl: string | null = null;
+    let pendingBlob: string | null = null;
     void (async () => {
       try {
-        let bytes: Uint8Array;
-        let mime = mimeForPath(currentPath);
-        const edited = getImageEdit(currentPath);
-        if (edited) {
-          bytes = edited.bytes;
-          mime = edited.mime || mime;
-        } else if (isPasteTab(currentPath)) {
-          const media = getPasteMedia(currentPath);
-          if (!media) throw new Error($t('editor.media.pasteMissing'));
-          bytes = media.bytes;
-          mime = media.mime || mime;
-        } else {
-          const fs = getWorkspace();
-          if (!fs?.readBytes) {
-            throw new Error($t('editor.preview.unsupportedFs'));
-          }
-          bytes = await fs.readBytes(currentPath);
-        }
-        if (gen !== loadGen) return;
-        naturalMime = mime;
         if (currentKind === 'image') {
+          let bytes: Uint8Array;
+          let mime = mimeForPath(currentPath);
+          const edited = getImageEdit(currentPath);
+          if (edited) {
+            bytes = edited.bytes;
+            mime = edited.mime || mime;
+          } else if (isPasteTab(currentPath)) {
+            const media = getPasteMedia(currentPath);
+            if (!media) throw new Error($t('editor.media.pasteMissing'));
+            bytes = media.bytes;
+            mime = media.mime || mime;
+          } else {
+            const fs = getWorkspace();
+            if (!fs?.readBytes) {
+              throw new Error($t('editor.preview.unsupportedFs'));
+            }
+            bytes = await fs.readBytes(currentPath);
+          }
+          if (gen !== loadGen) return;
+          naturalMime = mime;
           await drawImageBytes(bytes, mime);
           if (gen !== loadGen) return;
           loadedKey = key;
           inflightKey = '';
           return;
         }
-        const copy = new ArrayBuffer(bytes.byteLength);
-        new Uint8Array(copy).set(bytes);
-        const blob = new Blob([copy], { type: mime });
-        objectUrl = URL.createObjectURL(blob);
+        const playback = await mediaPlaybackUrl(getWorkspace(), currentPath);
         if (gen !== loadGen) {
-          URL.revokeObjectURL(objectUrl);
+          if (playback.revoke) URL.revokeObjectURL(playback.url);
           return;
         }
-        url = objectUrl;
-        objectUrl = null;
+        if (playback.revoke) pendingBlob = playback.url;
+        url = mediaPlaybackSrc(playback, currentEpoch);
+        adoptBlobUrl(pendingBlob);
+        pendingBlob = null;
         loadedKey = key;
         inflightKey = '';
       } catch (e) {
@@ -161,7 +176,7 @@
     })();
 
     return () => {
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      if (pendingBlob) URL.revokeObjectURL(pendingBlob);
     };
   });
 
@@ -841,9 +856,9 @@
       <iframe src={url} title={name}></iframe>
     {:else if kind === 'video'}
       <!-- svelte-ignore a11y_media_has_caption -->
-      <video src={url} controls></video>
+      <video src={url} controls onerror={() => (error = $t('editor.media.playbackFailed'))}></video>
     {:else}
-      <audio src={url} controls></audio>
+      <audio src={url} controls onerror={() => (error = $t('editor.media.playbackFailed'))}></audio>
     {/if}
   {/if}
 </div>

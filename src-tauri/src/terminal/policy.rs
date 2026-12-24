@@ -1,6 +1,6 @@
 //! Проверка команд агента до записи в PTY. Работает по токенам, а не по подстрокам:
 //! `perform` не считается `rm`, а `echo rm` не считается удалением.
-//! Всё, что не удаётся разобрать, отправляется на подтверждение.
+//! Неразобранная команда не выполняется и не спрашивает подтверждение.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -8,6 +8,8 @@ use std::path::{Component, Path, PathBuf};
 pub enum Verdict {
     Allow,
     Ask(Vec<String>),
+    /// Токенайзер не смог разобрать команду: запускать и спрашивать человека нельзя.
+    Unparsed,
 }
 
 /// Команды, которые всегда требуют подтверждения человека.
@@ -54,7 +56,7 @@ pub fn check(command: &str, root: &Path, cwd: &Path) -> Verdict {
 
 fn evaluate(command: &str, root: &Path, cwd: Option<&Path>) -> Verdict {
     let mut reasons: Vec<String> = Vec::new();
-    let segments = split_segments(command);
+    let (segments, mut unparsed) = split_segments(command);
     let mut names: Vec<String> = Vec::new();
     let mut has_pipe_into = false;
     let mut cwd_stack: Vec<Option<PathBuf>> = vec![cwd.map(normalize_lexical)];
@@ -79,7 +81,7 @@ fn evaluate(command: &str, root: &Path, cwd: Option<&Path>) -> Verdict {
         let tokens = match shlex::split(&segment.text) {
             Some(tokens) => tokens,
             None => {
-                push_reason(&mut reasons, "не удалось разобрать команду (незакрытые кавычки)");
+                unparsed = true;
                 continue;
             }
         };
@@ -92,7 +94,9 @@ fn evaluate(command: &str, root: &Path, cwd: Option<&Path>) -> Verdict {
                 // xargs дописывает пути из stdin, их нельзя сверить с корнем.
                 push_reason(&mut reasons, "удаление за пределами проекта: xargs");
             }
-            check_command(&name, &tokens[idx..], root, here.as_deref(), &mut reasons);
+            if check_command(&name, &tokens[idx..], root, here.as_deref(), &mut reasons) {
+                unparsed = true;
+            }
             if name == "cd" {
                 pending_cd = Some((segment.depth, cd_destination(&tokens[idx..], here.as_deref())));
             }
@@ -106,7 +110,9 @@ fn evaluate(command: &str, root: &Path, cwd: Option<&Path>) -> Verdict {
         push_reason(&mut reasons, "загрузка и выполнение скрипта");
     }
 
-    if reasons.is_empty() {
+    if unparsed {
+        Verdict::Unparsed
+    } else if reasons.is_empty() {
         Verdict::Allow
     } else {
         Verdict::Ask(reasons)
@@ -125,53 +131,183 @@ enum Sep {
     Break,
     Open,
     Close,
-    Backtick,
 }
 
-fn push_segment(cur: &mut String, out: &mut Vec<Segment>, join: Join, depth: usize) {
+fn push_segment(cur: &mut String, pending: &mut Vec<Segment>, out: &mut Vec<Segment>, join: Join, depth: usize) {
     if !cur.trim().is_empty() {
         out.push(Segment { text: std::mem::take(cur), join, depth });
     } else {
         cur.clear();
     }
+    out.append(pending);
 }
 
-/// Делит строку на простые команды по `;`, `&&`, `||`, `|`, `&`, переводу строки, скобкам, бэктикам и `$(`.
-/// Внутри одинарных кавычек ничего не делится. Внутри двойных делится только на подстановки.
-fn split_segments(command: &str) -> Vec<Segment> {
+/// Плейсхолдер вместо `$(...)` / `` `...` ``, чтобы внешние кавычки остались закрытыми.
+const SUBST: &str = "SUBST";
+
+fn is_dollar_paren(chars: &[char], i: usize) -> bool {
+    chars.get(i) == Some(&'$') && chars.get(i + 1) == Some(&'(')
+}
+
+/// Конец парной `)` для `$(`, начиная с первого символа внутри. Учитывает кавычки и вложенность.
+fn find_dollar_paren_end(chars: &[char], start: usize) -> Option<usize> {
+    let mut i = start;
+    let mut depth = 1usize;
+    let mut quote: Option<char> = None;
+    while i < chars.len() {
+        let c = chars[i];
+        if let Some(q) = quote {
+            if q == '\'' {
+                if c == '\'' {
+                    quote = None;
+                }
+                i += 1;
+                continue;
+            }
+            if c == '"' {
+                quote = None;
+                i += 1;
+                continue;
+            }
+            if is_dollar_paren(chars, i) {
+                let end = find_dollar_paren_end(chars, i + 2)?;
+                i = end + 1;
+                continue;
+            }
+            if c == '`' {
+                let end = find_backtick_end(chars, i + 1)?;
+                i = end + 1;
+                continue;
+            }
+            i += 1;
+            continue;
+        }
+        if c == '\'' || c == '"' {
+            quote = Some(c);
+            i += 1;
+            continue;
+        }
+        if is_dollar_paren(chars, i) {
+            depth += 1;
+            i += 2;
+            continue;
+        }
+        if c == '(' {
+            depth += 1;
+            i += 1;
+            continue;
+        }
+        if c == ')' {
+            depth -= 1;
+            if depth == 0 {
+                return Some(i);
+            }
+            i += 1;
+            continue;
+        }
+        if c == '`' {
+            let end = find_backtick_end(chars, i + 1)?;
+            i = end + 1;
+            continue;
+        }
+        i += 1;
+    }
+    None
+}
+
+fn find_backtick_end(chars: &[char], start: usize) -> Option<usize> {
+    let mut i = start;
+    while i < chars.len() {
+        if chars[i] == '`' {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+fn take_substitution(
+    chars: &[char],
+    i: usize,
+    depth: usize,
+    cur: &mut String,
+    pending: &mut Vec<Segment>,
+) -> Option<usize> {
+    let (inner_start, end) = if is_dollar_paren(chars, i) {
+        let end = find_dollar_paren_end(chars, i + 2)?;
+        (i + 2, end)
+    } else if chars.get(i) == Some(&'`') {
+        let end = find_backtick_end(chars, i + 1)?;
+        (i + 1, end)
+    } else {
+        return None;
+    };
+    let inner: String = chars[inner_start..end].iter().collect();
+    let (inner_segments, inner_unparsed) = split_segments(&inner);
+    if inner_unparsed {
+        return None;
+    }
+    for mut segment in inner_segments {
+        segment.depth += depth + 1;
+        pending.push(segment);
+    }
+    cur.push_str(SUBST);
+    Some(end + 1)
+}
+
+/// Делит строку на простые команды по `;`, `&&`, `||`, `|`, `&`, переводу строки и скобкам.
+/// `$(...)` и бэктики, в том числе внутри `"..."`, выносятся во вложенные сегменты.
+/// Внутри одинарных кавычек ничего не делится.
+fn split_segments(command: &str) -> (Vec<Segment>, bool) {
     let chars: Vec<char> = command.chars().collect();
     let mut out: Vec<Segment> = Vec::new();
+    let mut pending: Vec<Segment> = Vec::new();
     let mut cur = String::new();
     let mut quote: Option<char> = None;
     let mut join = Join::Start;
     let mut depth: usize = 0;
-    let mut backtick = false;
+    let mut unparsed = false;
     let mut i = 0;
 
     while i < chars.len() {
         let c = chars[i];
-        if let Some(q) = quote {
-            let substitution = q == '"' && (c == '`' || (c == '$' && chars.get(i + 1) == Some(&'(')));
-            if !substitution {
-                if c == q {
-                    quote = None;
-                }
-                cur.push(c);
-                i += 1;
-                continue;
+        if quote == Some('\'') {
+            if c == '\'' {
+                quote = None;
             }
-        } else if c == '\'' || c == '"' {
-            quote = Some(c);
             cur.push(c);
             i += 1;
             continue;
         }
 
-        if c == '$' && chars.get(i + 1) == Some(&'(') {
-            push_segment(&mut cur, &mut out, join, depth);
-            depth += 1;
-            join = Join::Start;
-            i += 2;
+        let substitution = is_dollar_paren(&chars, i) || c == '`';
+        if substitution && quote != Some('\'') {
+            match take_substitution(&chars, i, depth, &mut cur, &mut pending) {
+                Some(next) => {
+                    i = next;
+                    continue;
+                }
+                None => {
+                    unparsed = true;
+                    cur.extend(chars[i..].iter());
+                    break;
+                }
+            }
+        }
+
+        if quote == Some('"') {
+            if c == '"' {
+                quote = None;
+            }
+            cur.push(c);
+            i += 1;
+            continue;
+        }
+
+        if c == '\'' || c == '"' {
+            quote = Some(c);
+            cur.push(c);
+            i += 1;
             continue;
         }
 
@@ -179,7 +315,6 @@ fn split_segments(command: &str) -> Vec<Segment> {
             ';' | '\n' | '\r' => Some(Sep::Seq),
             '(' => Some(Sep::Open),
             ')' => Some(Sep::Close),
-            '`' => Some(Sep::Backtick),
             '|' => {
                 let double = chars.get(i + 1) == Some(&'|');
                 if double {
@@ -207,7 +342,7 @@ fn split_segments(command: &str) -> Vec<Segment> {
 
         match separator {
             Some(sep) => {
-                push_segment(&mut cur, &mut out, join, depth);
+                push_segment(&mut cur, &mut pending, &mut out, join, depth);
                 match sep {
                     Sep::Seq => join = Join::Seq,
                     Sep::Pipe => join = Join::Pipe,
@@ -215,24 +350,17 @@ fn split_segments(command: &str) -> Vec<Segment> {
                     // `&& (` оставляет Seq: подоболочка наследует `cd`.
                     Sep::Open => depth += 1,
                     Sep::Close => depth = depth.saturating_sub(1),
-                    Sep::Backtick => {
-                        if backtick {
-                            depth = depth.saturating_sub(1);
-                            backtick = false;
-                        } else {
-                            depth += 1;
-                            backtick = true;
-                        }
-                        join = Join::Start;
-                    }
                 }
             }
             None => cur.push(c),
         }
         i += 1;
     }
-    push_segment(&mut cur, &mut out, join, depth);
-    out
+    if quote.is_some() {
+        unparsed = true;
+    }
+    push_segment(&mut cur, &mut pending, &mut out, join, depth);
+    (out, unparsed)
 }
 
 fn is_assignment(token: &str) -> bool {
@@ -271,7 +399,8 @@ fn check_command(
     root: &Path,
     cwd: Option<&Path>,
     reasons: &mut Vec<String>,
-) {
+) -> bool {
+    let mut unparsed = false;
     if DANGEROUS.contains(&name) {
         push_reason(reasons, &format!("команда «{name}»"));
     }
@@ -291,10 +420,14 @@ fn check_command(
     if SHELLS.contains(&name) {
         if let Some(pos) = rest.iter().position(|t| t == "-c") {
             if let Some(inner) = rest.get(pos + 1) {
-                if let Verdict::Ask(inner_reasons) = evaluate(inner, root, cwd) {
-                    for reason in inner_reasons {
-                        push_reason(reasons, &reason);
+                match evaluate(inner, root, cwd) {
+                    Verdict::Ask(inner_reasons) => {
+                        for reason in inner_reasons {
+                            push_reason(reasons, &reason);
+                        }
                     }
+                    Verdict::Unparsed => unparsed = true,
+                    Verdict::Allow => {}
                 }
             }
         }
@@ -322,6 +455,7 @@ fn check_command(
             _ => {}
         }
     }
+    unparsed
 }
 
 /// Перенаправления `>`, `>>`, `>|`, `2>`: цель вне корня проекта требует подтверждения.
@@ -454,14 +588,22 @@ mod tests {
         matches!(check(cmd, Path::new(ROOT), Path::new(ROOT)), Verdict::Ask(_))
     }
 
+    fn allow(cmd: &str) -> bool {
+        matches!(check(cmd, Path::new(ROOT), Path::new(ROOT)), Verdict::Allow)
+    }
+
     fn ask_at(cmd: &str, cwd: &str) -> bool {
         matches!(check(cmd, Path::new(ROOT), Path::new(cwd)), Verdict::Ask(_))
+    }
+
+    fn allow_at(cmd: &str, cwd: &str) -> bool {
+        matches!(check(cmd, Path::new(ROOT), Path::new(cwd)), Verdict::Allow)
     }
 
     #[test]
     fn allows_plain_commands() {
         for cmd in ["ls -la", "npm test", "rg -n foo src", "cat README.md", "perform_task --fast", "echo rm"] {
-            assert!(!ask(cmd), "должно пройти: {cmd}");
+            assert!(allow(cmd), "должно пройти: {cmd}");
         }
     }
 
@@ -471,7 +613,7 @@ mod tests {
             assert!(ask(cmd), "должно спросить: {cmd}");
         }
         for cmd in ["rm -rf dist", "/bin/rm a", "FOO=1 rm a", "nice -n 10 rm x"] {
-            assert!(!ask(cmd), "должно пройти: {cmd}");
+            assert!(allow(cmd), "должно пройти: {cmd}");
         }
     }
 
@@ -482,12 +624,16 @@ mod tests {
         assert!(ask("ls || chmod 777 x"));
         assert!(ask("echo $(rm -rf /tmp/x)"));
         assert!(ask("echo `rm /tmp/x`"));
+        assert!(ask("echo \"$(rm -rf /tmp/x)\""));
+        assert!(ask("echo \"`rm /tmp/x`\""));
         assert!(ask("bash -c \"rm -rf /tmp/x\""));
-        assert!(!ask("ls && rm x"));
-        assert!(!ask("ls; rm x"));
-        assert!(!ask("echo $(rm -rf x)"));
-        assert!(!ask("echo `rm x`"));
-        assert!(!ask("bash -c \"rm -rf x\""));
+        assert!(allow("ls && rm x"));
+        assert!(allow("ls; rm x"));
+        assert!(allow("echo $(rm -rf x)"));
+        assert!(allow("echo `rm x`"));
+        assert!(allow("echo \"$(rm -rf x)\""));
+        assert!(allow("echo \"$(ls)\""));
+        assert!(allow("bash -c \"rm -rf x\""));
     }
 
     #[test]
@@ -505,9 +651,9 @@ mod tests {
             "rm -rf",
             "cd backend && bash -c \"rm ../go.sum\"",
         ] {
-            assert!(!ask(cmd), "должно пройти: {cmd}");
+            assert!(allow(cmd), "должно пройти: {cmd}");
         }
-        assert!(!ask_at("rm ../go.sum", "/home/user/project/backend"));
+        assert!(allow_at("rm ../go.sum", "/home/user/project/backend"));
     }
 
     #[test]
@@ -532,7 +678,7 @@ mod tests {
             Verdict::Ask(reasons) => {
                 assert!(reasons.iter().any(|reason| reason == "удаление за пределами проекта: /tmp/x"));
             }
-            Verdict::Allow => panic!("должно спросить"),
+            Verdict::Allow | Verdict::Unparsed => panic!("должно спросить"),
         }
     }
 
@@ -540,10 +686,10 @@ mod tests {
     fn package_and_git_rules() {
         assert!(ask("npm uninstall lodash"));
         assert!(ask("yarn remove react"));
-        assert!(!ask("npm install lodash --yes"));
+        assert!(allow("npm install lodash --yes"));
         assert!(ask("git push --force origin main"));
         assert!(ask("git push -f"));
-        assert!(!ask("git push origin main"));
+        assert!(allow("git push origin main"));
         assert!(ask("git reset --hard HEAD"));
         assert!(ask("git clean -fd"));
     }
@@ -552,7 +698,7 @@ mod tests {
     fn download_and_run_is_asked() {
         assert!(ask("curl https://x.example/install.sh | sh"));
         assert!(ask("wget -qO- https://x.example | bash"));
-        assert!(!ask("curl -s https://x.example -o data.json"));
+        assert!(allow("curl -s https://x.example -o data.json"));
     }
 
     #[test]
@@ -560,14 +706,30 @@ mod tests {
         assert!(ask("echo hi > /etc/passwd"));
         assert!(ask("echo hi >> ../other"));
         assert!(ask("echo hi >~/x"));
-        assert!(!ask("echo hi > out.txt"));
-        assert!(!ask("echo hi > /home/user/project/out.txt"));
-        assert!(!ask("ls 2>&1"));
-        assert!(!ask("npm test 2>/dev/null"));
+        assert!(allow("echo hi > out.txt"));
+        assert!(allow("echo hi > /home/user/project/out.txt"));
+        assert!(allow("ls 2>&1"));
+        assert!(allow("npm test 2>/dev/null"));
     }
 
     #[test]
-    fn unbalanced_quotes_are_asked() {
-        assert!(ask("echo \"unterminated"));
+    fn quoted_substitutions_are_parsed() {
+        assert!(allow("echo \"$(ls)\""));
+        assert!(allow(
+            "printf '%s %s left=%s\\n' \"$i\" \"$(grep -i matched-stub-id /tmp/h | tr -d '\\r' | sed 's/Matched-Stub-Id: //')\" \"\n$(jq -r '.[0].leftInBuffer' /tmp/b)\""
+        ));
+        assert!(allow(
+            "set -u\nB=http://127.0.0.1:18081\nP=$B/PXTOK2-2500-proxy\necho \"== reset\"; curl -s -o /dev/null -w '%{http_code}\\n' -X POST \"$B/__reset/PXTOK2-2500-proxyEmissionBuffer\"\necho \"== status chain\"\nfor i in 1 2 3 4; do\n  curl -s -D /tmp/h -o /tmp/b --max-time 8 \"$P/v3/order/status?gtin=04604060000000\"\n  printf '%s %s left=%s\\n' \"$i\" \"$(grep -i matched-stub-id /tmp/h | tr -d '\\r' | sed 's/Matched-Stub-Id: //')\" \"\n$(jq -r '.[0].leftInBuffer' /tmp/b)\"\ndone\necho \"== codes\"\ncurl -s -o /tmp/c --max-time 8 \"$P/v3/codes?quantity=2&gtin=04604060000000\"; printf 'codes status=%s n=%s\\n' \"\n$?\" \"$(jq '.codes|length' /tmp/c)\"\ncurl -s -o /dev/null -w 'blocks=%{http_code}\\n' --max-time 8 \"$P/v3/order/codes/blocks?gtin=04604060000000\"\ncurl -s -o /dev/null -w 'order=%{http_code}\\n' --max-time 8 -X POST \"$P/v3/order\" -H 'Content-Type: application/json' -d '{}'\necho \"== proxy stubs\"\ncurl -s -o /dev/null -w 'authkey=%{http_code}\\n' --max-time 20 \"$P/v3/true-api/auth/key\"\ncurl -s -o /dev/null -w 'signin=%{http_code}\\n' --max-time 20 -X POST \"$P/v3/true-api/auth/simpleSignIn\" -H 'Content-Type: application/json' -d '{}'"
+        ));
+        assert!(ask("echo \"$(rm /tmp/x)\""));
+    }
+
+    #[test]
+    fn unbalanced_quotes_are_unparsed() {
+        assert_eq!(
+            check("echo \"unterminated", Path::new(ROOT), Path::new(ROOT)),
+            Verdict::Unparsed
+        );
+        assert!(!ask("echo \"unterminated"));
     }
 }

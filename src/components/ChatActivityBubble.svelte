@@ -60,9 +60,10 @@
     return output.split('\n').slice(0, Math.max(2, ACTIVITY_PREVIEW_LINES - 2)).join('\n');
   });
   const editorChrome = $derived(editorThemeChrome(normalizeEditorTheme($ui.editorTheme)));
+  const hasBody = $derived(!!(diffRows.length || code || status || output));
 </script>
 
-<article class="activity-bubble" class:expanded>
+<article class="activity-bubble" class:expanded class:header-only={!hasBody}>
   <header class="bubble-head">
     {#if onTitle}
       <button class="bubble-title" type="button" title={titleHint || title} onclick={onTitle}>
@@ -105,36 +106,38 @@
       {/if}
     </span>
   </header>
-  <div
-    class="bubble-body"
-    class:clipped={canExpand && !expanded}
-    style:background={editorChrome.background}
-    style:color={editorChrome.foreground}
-    style:--bubble-editor-bg={editorChrome.background}
-    style:--bubble-editor-fg={editorChrome.foreground}
-    style:--bubble-editor-muted={editorChrome.muted}
-  >
-    {#if diffRows.length}
-      <div class="bubble-diff" aria-label={title}>
-        {#each shownRows as row, i (`${row.kind}:${row.line ?? i}:${row.text}`)}
-          <div class="diff-row" data-kind={row.kind}>
-            <span class="diff-no">{row.kind === 'meta' ? '' : (row.line ?? '')}</span>
-            <span class="diff-mark">{row.kind === 'add' ? '+' : row.kind === 'del' ? '−' : row.kind === 'meta' ? '' : ' '}</span>
-            <span class="diff-text">{row.kind === 'meta' ? row.text : row.text}</span>
-          </div>
-        {/each}
-      </div>
-    {:else if code}
-      <ChatHighlightedCode {code} {language} {path} expanded={codeExpanded} />
-    {/if}
-    {#if status}
-      <p class="bubble-status">{status}</p>
-    {/if}
-    {#if shownOutput}
-      <pre class="bubble-output">{shownOutput}</pre>
-    {/if}
-  </div>
-  {#if canExpand}
+  {#if hasBody}
+    <div
+      class="bubble-body"
+      class:clipped={canExpand && !expanded}
+      style:background={editorChrome.background}
+      style:color={editorChrome.foreground}
+      style:--bubble-editor-bg={editorChrome.background}
+      style:--bubble-editor-fg={editorChrome.foreground}
+      style:--bubble-editor-muted={editorChrome.muted}
+    >
+      {#if diffRows.length}
+        <div class="bubble-diff" aria-label={title}>
+          {#each shownRows as row, i (`${row.kind}:${row.line ?? i}:${row.text}`)}
+            <div class="diff-row" data-kind={row.kind}>
+              <span class="diff-no">{row.kind === 'meta' ? '' : (row.line ?? '')}</span>
+              <span class="diff-mark">{row.kind === 'add' ? '+' : row.kind === 'del' ? '−' : row.kind === 'meta' ? '' : ' '}</span>
+              <span class="diff-text">{row.kind === 'meta' ? row.text : row.text}</span>
+            </div>
+          {/each}
+        </div>
+      {:else if code}
+        <ChatHighlightedCode {code} {language} {path} expanded={codeExpanded} />
+      {/if}
+      {#if status}
+        <p class="bubble-status">{status}</p>
+      {/if}
+      {#if shownOutput}
+        <pre class="bubble-output">{shownOutput}</pre>
+      {/if}
+    </div>
+  {/if}
+  {#if hasBody && canExpand}
     <button
       class="bubble-expand"
       type="button"
@@ -169,6 +172,10 @@
     padding: 0.35rem 0.55rem;
     border-bottom: 1px solid var(--border);
     font-size: 0.75rem;
+  }
+
+  .activity-bubble.header-only .bubble-head {
+    border-bottom: 0;
   }
 
   .bubble-title {
@@ -274,6 +281,10 @@
     padding: 0.25rem 0.55rem 0;
     color: var(--bubble-editor-muted, var(--fg-muted));
     font-size: 0.78rem;
+  }
+
+  .bubble-status:last-child {
+    padding-bottom: 0.35rem;
   }
 
   .bubble-diff {

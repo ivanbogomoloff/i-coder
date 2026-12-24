@@ -1043,7 +1043,15 @@ describe('runAgent in plan mode', () => {
   it('stops on clarifying questions without nudging for a checklist', async () => {
     mockStreamText.mockReturnValueOnce({
       textStream: asyncChunks([
-        '<thought>Выбор нельзя вычитать из проекта.</thought>\nКакой объём нужен: прототип или полная версия?\n<done />',
+        '<thought>Выбор нельзя вычитать из проекта.</thought>\n',
+        '<plan_questions>\n',
+        '  <question id="q1">\n',
+        '    <prompt>Какой объём нужен: прототип или полная версия?</prompt>\n',
+        '    <option>Прототип</option>\n',
+        '    <option>Полная версия</option>\n',
+        '  </question>\n',
+        '</plan_questions>\n',
+        '<done />',
       ]),
       response: Promise.resolve(null),
       finishReason: Promise.resolve('stop'),
@@ -1065,7 +1073,64 @@ describe('runAgent in plan mode', () => {
     const plan = get(planState);
     expect(plan?.status).toBe('drafting');
     expect(plan?.tasks ?? []).toEqual([]);
-    expect(plan?.markdown).toContain('Какой объём нужен');
+    expect(plan?.questions).toEqual([
+      {
+        id: 'q1',
+        prompt: 'Какой объём нужен: прототип или полная версия?',
+        options: ['Прототип', 'Полная версия'],
+      },
+    ]);
+  });
+
+  it('does not mark a checklist ready while plan questions are present', async () => {
+    mockStreamText.mockReturnValueOnce({
+      textStream: asyncChunks([
+        '<thought>План.</thought>\n',
+        '- [ ] CREATE (`index.html`): Страница.\n',
+        '<plan_questions>\n',
+        '  <question id="q1"><prompt>Нужен ли холст?</prompt><option>Да</option><option>Нет</option></question>\n',
+        '</plan_questions>\n',
+        '<done />',
+      ]),
+      response: Promise.resolve(null),
+      finishReason: Promise.resolve('stop'),
+    });
+
+    await runAgent('Сделай игру', {
+      onError: vi.fn(),
+      onStreaming: vi.fn(),
+    });
+
+    const plan = get(planState);
+    expect(plan?.status).toBe('drafting');
+    expect(plan?.tasks).toHaveLength(1);
+    expect(plan?.questions?.[0]?.prompt).toBe('Нужен ли холст?');
+  });
+
+  it('sends survey answers back so the model can complete the plan', async () => {
+    mockStreamText.mockReturnValueOnce({
+      textStream: asyncChunks([
+        '<thought>План.</thought>\n',
+        '- [ ] CREATE (`index.html`): Страница.\n',
+        '<done />',
+      ]),
+      response: Promise.resolve(null),
+      finishReason: Promise.resolve('stop'),
+    });
+
+    await runAgent(
+      'Ответы на уточняющие вопросы. Дополни план после этих уточнений и выдай полный обновлённый план.\n\n1. Нужен ли холст?\nДа',
+      {
+        onError: vi.fn(),
+        onStreaming: vi.fn(),
+      },
+    );
+
+    const sent = mockStreamText.mock.calls[0][0].messages as { content: string }[];
+    expect(sent.some((m) => String(m.content).includes('Дополни план после этих уточнений'))).toBe(
+      true,
+    );
+    expect(get(planState)?.status).toBe('ready');
   });
 
   it('still asks for a checklist when done prose has no question', async () => {

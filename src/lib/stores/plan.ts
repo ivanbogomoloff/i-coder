@@ -1,6 +1,6 @@
 import { get } from 'svelte/store';
 import { ui } from './app';
-import { createId, type PersistedPlan, type PlanStatus } from '../types';
+import { createId, type PersistedPlan, type PlanQuestion, type PlanStatus } from '../types';
 import { planState } from './plan-state';
 import {
   activeSessionId,
@@ -20,6 +20,7 @@ import {
   parsePlanSections,
   parsePlanTasks,
 } from '../agent/plan-checklist';
+import { parsePlanQuestions } from '../agent/plan-questions';
 import type { StageEvent } from '../agent/xml-protocol';
 import {
   ensurePlanTabOpen,
@@ -74,7 +75,18 @@ const draftingSessions = new Set<string>();
 
 function planIsShowable(plan: PlanState | null): boolean {
   const markdown = plan?.markdown.trim() ?? '';
-  return !!markdown && !isSearchRefusalDraft(markdown);
+  if (markdown && !isSearchRefusalDraft(markdown)) return true;
+  return (plan?.questions?.length ?? 0) > 0;
+}
+
+function questionsFromReply(assistantReply: string, fallback?: string): PlanQuestion[] | undefined {
+  const fromReply = parsePlanQuestions(assistantReply);
+  if (fromReply.length) return fromReply;
+  if (fallback) {
+    const fromFallback = parsePlanQuestions(fallback);
+    if (fromFallback.length) return fromFallback;
+  }
+  return undefined;
 }
 
 function focusPlanIfVisible(sessionId?: string) {
@@ -100,6 +112,7 @@ export function upsertPlanDraft(assistantReply: string, sessionId?: string) {
     markdown,
     tasks,
     status: prev?.status === 'executing' ? 'executing' : 'drafting',
+    ...(prev?.questions?.length ? { questions: prev.questions } : {}),
   });
 }
 
@@ -116,11 +129,14 @@ function stampPlanIdOnLastPlanReply(sessionId: string, planId: string): string |
 }
 
 /** Finalize plan after <done />. */
-export function upsertPlanReady(assistantReply: string, sessionId?: string) {
-  const markdown = extractPlanMarkdown(assistantReply);
-  if (isSearchRefusalDraft(markdown) || isSearchRefusalDraft(assistantReply)) return;
+export function upsertPlanReady(assistantReply: string, sessionId?: string, questionSource?: string) {
+  const extracted = extractPlanMarkdown(assistantReply);
+  if (isSearchRefusalDraft(extracted) || isSearchRefusalDraft(assistantReply)) return;
+  const prev = planOf(sessionId);
+  const questions = questionsFromReply(assistantReply, questionSource);
+  const markdown = extracted.trim() ? extracted : questions && prev?.markdown.trim() ? prev.markdown : extracted;
   const tasks = parsePlanTasks(markdown);
-  const status: PlanStatus = tasks.length ? 'ready' : 'drafting';
+  const status: PlanStatus = tasks.length && !questions?.length ? 'ready' : 'drafting';
   const sid = planTarget(sessionId);
   // New ready result → new archive id (correction runs keep older message buttons).
   const planId = status === 'ready' ? createId() : undefined;
@@ -129,6 +145,7 @@ export function upsertPlanReady(assistantReply: string, sessionId?: string) {
     markdown,
     tasks,
     status,
+    ...(questions?.length ? { questions } : {}),
   };
   commitPlan(sessionId, next);
   if (planId && sid && planIsShowable(next)) {
@@ -176,7 +193,11 @@ export function beginPlanDraft(sessionId?: string) {
  * Publish the plan once the drafting run has stopped.
  * An empty reply or a search refusal leaves the previous plan and does not open a tab.
  */
-export function finishPlanDraft(sessionId: string | undefined, assistantReply: string | null) {
+export function finishPlanDraft(
+  sessionId: string | undefined,
+  assistantReply: string | null,
+  questionSource?: string,
+) {
   const id = planTarget(sessionId);
   if (!id || !draftingSessions.has(id)) return;
   draftingSessions.delete(id);
@@ -184,15 +205,29 @@ export function finishPlanDraft(sessionId: string | undefined, assistantReply: s
   if (!hasChatSession(id)) return;
   const raw = assistantReply?.trim() ?? '';
   const extracted = raw ? extractPlanMarkdown(raw) : '';
+  const questions = questionsFromReply(raw, questionSource);
   const body = extracted.trim() ? extracted : raw;
   const prev = planOf(id);
   // A correction reply without an extractable plan (tool tags / thoughts only) must not wipe the current plan.
-  const noPlanInReply = !extracted.trim() && planIsShowable(prev);
-  if (!body.trim() || isSearchRefusalDraft(body) || isSearchRefusalDraft(raw) || noPlanInReply) {
+  const noPlanInReply = !extracted.trim() && !questions?.length && planIsShowable(prev);
+  if (
+    (!body.trim() && !questions?.length) ||
+    isSearchRefusalDraft(body) ||
+    isSearchRefusalDraft(raw) ||
+    noPlanInReply
+  ) {
     if (planIsShowable(prev)) ensurePlanTabOpen(id, id === activeSessionId());
     return;
   }
-  upsertPlanReady(raw, id);
+  upsertPlanReady(raw || questionSource || '', id, questionSource);
+}
+
+/** Drop unanswered questions after the user submits the survey or sends another plan message. */
+export function clearPlanQuestions(sessionId?: string) {
+  const prev = planOf(sessionId);
+  if (!prev?.questions?.length) return;
+  const { questions: _questions, ...rest } = prev;
+  commitPlan(sessionId, rest);
 }
 
 /** Replace the plan text and rebuild tasks from checklist marks. Status stays as it is. */

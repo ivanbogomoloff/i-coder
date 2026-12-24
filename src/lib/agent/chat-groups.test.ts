@@ -169,12 +169,6 @@ describe('groupMessagesForDisplay', () => {
       msg({ role: 'user', content: 'next' }),
     ];
 
-    // nudge after done should not join answer — but wait: after done, is nudge part of same turn?
-    // Plan: internal tools are never in answer cards. They break the turn collection.
-    // Order: user, [assistant final], nudge (single), user
-    // But tool after final assistant: if we collect turn including tools until user/error/internal...
-    // Actually: when we hit nudge we break BEFORE including it. So answer = [assistant], then nudge single.
-
     const groups = groupMessagesForDisplay(messages);
     expect(groups.map((g) => g.type)).toEqual(['single', 'answer', 'single', 'single']);
     if (groups[1].type === 'answer') {
@@ -375,6 +369,139 @@ describe('groupMessagesForDisplay', () => {
     }
     if (groups[2].type === 'single') {
       expect(groups[2].message.errorRetryable).toBe(true);
+    }
+  });
+
+  it('keeps a plan-execution turn with tools and idle thoughts before a nudge error', () => {
+    const messages = [
+      msg({ role: 'user', content: 'plan', displayContent: 'Выполни план' }),
+      msg({
+        role: 'assistant',
+        content: '<thought>Read the stub.</thought>\n<read_file path="http-mock/a.json"/>',
+      }),
+      msg({ role: 'tool', toolName: 'read_file', content: 'RESULT read' }),
+      msg({
+        role: 'assistant',
+        content: '<thought>List the folder.</thought>\n<list_directory path="http-mock"/>',
+      }),
+      msg({ role: 'tool', toolName: 'list_directory', content: 'a.json' }),
+      msg({
+        role: 'assistant',
+        content: '<thought>Patch the stub.</thought>\n<edit_file path="http-mock/a.json">x</edit_file>',
+      }),
+      msg({ role: 'tool', toolName: 'edit_file', content: 'RESULT edit' }),
+      msg({
+        role: 'assistant',
+        content: '<thought>Check mocks.</thought>\n<run_command command="ls http-mock"/>',
+      }),
+      msg({ role: 'tool', toolName: 'run_command', content: 'a.json' }),
+      msg({
+        role: 'assistant',
+        content: '<thought>Need the shell.</thought>\n<switch_mode mode="terminal"/>',
+      }),
+      msg({ role: 'assistant', content: '<thought>Waiting for the next action.</thought>' }),
+      msg({ role: 'assistant', content: '<thought>Still waiting.</thought>' }),
+      msg({
+        role: 'error',
+        content: '😕 Модель несколько раз ответила без действия (10 из 16), ответ не завершён.',
+        stepLimit: true,
+      }),
+    ];
+
+    const groups = groupMessagesForDisplay(messages);
+    expect(groups.map((g) => g.type)).toEqual(['single', 'answer', 'single']);
+    if (groups[1].type === 'answer') {
+      expect(groups[1].unfinished).toBe(true);
+      expect(groups[1].messages.map((m) => m.toolName ?? m.role)).toEqual([
+        'assistant',
+        'read_file',
+        'assistant',
+        'list_directory',
+        'assistant',
+        'edit_file',
+        'assistant',
+        'run_command',
+        'assistant',
+        'assistant',
+        'assistant',
+      ]);
+    }
+  });
+
+  it('keeps steps visible when a turn with <done /> is followed by an error', () => {
+    const messages = [
+      msg({ role: 'user', content: 'Выполни план' }),
+      msg({
+        role: 'assistant',
+        content: '<thought>Create the missing stub.</thought>\n<create_file path="a.json">{}</create_file>',
+      }),
+      msg({ role: 'tool', toolName: 'create_file', content: 'RESULT create' }),
+      msg({
+        role: 'assistant',
+        content: 'Файлы на месте.\n<done />',
+      }),
+      msg({
+        role: 'tool',
+        toolName: 'plan_create_missing',
+        content: 'Create exactly one missing file.',
+      }),
+      msg({ role: 'assistant', content: '<thought>Need another file.</thought>' }),
+      msg({
+        role: 'error',
+        content: '😕 Модель несколько раз ответила без действия (10 из 16), ответ не завершён.',
+        stepLimit: true,
+      }),
+    ];
+
+    const groups = groupMessagesForDisplay(messages);
+    expect(groups.map((g) => g.type)).toEqual(['single', 'answer', 'single']);
+    if (groups[1].type === 'answer') {
+      expect(groups[1].unfinished).toBe(true);
+      expect(groups[1].messages.map((m) => m.toolName ?? m.role)).toEqual([
+        'assistant',
+        'create_file',
+        'assistant',
+        'plan_create_missing',
+        'assistant',
+      ]);
+    }
+  });
+
+  it('keeps the unfinished turn before an HTTP error as one activity card', () => {
+    const messages = [
+      msg({ role: 'user', content: 'task' }),
+      msg({ role: 'assistant', content: '<read_file path="a.ts"/>' }),
+      msg({ role: 'tool', toolName: 'read_file', content: 'RESULT' }),
+      msg({
+        role: 'error',
+        content: 'Провайдер вернул ошибку.',
+        errorStatus: 502,
+      }),
+    ];
+    const groups = groupMessagesForDisplay(messages);
+    expect(groups.map((g) => g.type)).toEqual(['single', 'answer', 'single']);
+    if (groups[1].type === 'answer') {
+      expect(groups[1].unfinished).toBe(true);
+      expect(groups[1].messages.map((m) => m.role)).toEqual(['assistant', 'tool']);
+    }
+  });
+
+  it('keeps a tool-only turn before an error as one activity card', () => {
+    const messages = [
+      msg({ role: 'user', content: 'task' }),
+      msg({ role: 'tool', toolName: 'read_file', toolPath: 'a.ts', content: 'RESULT read_file' }),
+      msg({ role: 'tool', toolName: 'list_directory', toolPath: 'src', content: 'a.ts' }),
+      msg({
+        role: 'error',
+        content: 'Не удалось отправить запрос.',
+        errorRetryable: true,
+      }),
+    ];
+    const groups = groupMessagesForDisplay(messages);
+    expect(groups.map((g) => g.type)).toEqual(['single', 'answer', 'single']);
+    if (groups[1].type === 'answer') {
+      expect(groups[1].unfinished).toBe(true);
+      expect(groups[1].messages.map((m) => m.toolName)).toEqual(['read_file', 'list_directory']);
     }
   });
 });

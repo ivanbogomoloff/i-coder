@@ -156,6 +156,7 @@ import {
   isSearchRefusalDraft,
   parsePlanTasks,
 } from './plan-checklist';
+import { hasPlanQuestions } from './plan-questions';
 import {
   getWorkspace,
   projectRulesStore,
@@ -765,16 +766,16 @@ const NUDGE_RU =
   'Ты не выдал теги действий и не завершил ответ тегом <done />. Продолжай через теги протокола или закончи кратким отчётом и <done />.';
 
 const NUDGE_PLAN_EN =
-  'You did not finish with <done /> and did not emit a search_code, read_file, or list_directory tag. Continue research with one of those tags, or ask 2–4 questions and end with <done /> and no checklist, or output the full markdown plan (`- [ ]` steps, prose, and fenced code are allowed) and end with <done />. Do NOT emit create_file, edit_file, or other write tags.';
+  'You did not finish with <done /> and did not emit a search_code, read_file, or list_directory tag. Continue research with one of those tags, or emit <plan_questions> with 2–4 <question> items and end with <done />, or output the full markdown plan (`- [ ]` steps, prose, and fenced code are allowed) and end with <done />. Do not ask in free markdown. Do NOT emit create_file, edit_file, or other write tags.';
 
 const NUDGE_PLAN_RU =
-  'Ты не завершил ответ тегом <done /> и не выдал search_code, read_file или list_directory. Продолжи исследование одним из этих тегов, либо задай 2–4 вопроса и заверши <done /> без чеклиста, либо выдай полный markdown-план (пункты `- [ ]`, проза и код в блоках разрешены) и заверши <done />. НЕ выдавай create_file, edit_file и другие write-теги.';
+  'Ты не завершил ответ тегом <done /> и не выдал search_code, read_file или list_directory. Продолжи исследование одним из этих тегов, либо выдай <plan_questions> с 2–4 вопросами <question> и заверши <done />, либо выдай полный markdown-план (пункты `- [ ]`, проза и код в блоках разрешены) и заверши <done />. Не задавай вопросы свободным markdown. НЕ выдавай create_file, edit_file и другие write-теги.';
 
 const FINISH_NUDGE_PLAN_EN =
-  'This is the last step. Stop exploring — do NOT emit search_code, read_file, or list_directory. Either output the full markdown plan and end with <done />, or ask 2–4 clarifying questions with no checklist and end with <done />. Do not invent a checklist when the choice is still ambiguous.';
+  'This is the last step. Stop exploring — do NOT emit search_code, read_file, or list_directory. Either output the full markdown plan and end with <done />, or emit <plan_questions> with 2–4 clarifying <question> items and end with <done />. Do not invent a checklist when the choice is still ambiguous. Do not ask in free markdown.';
 
 const FINISH_NUDGE_PLAN_RU =
-  'Это последний шаг. Прекрати исследование — не вызывай search_code, read_file и list_directory. Либо сразу выдай полный markdown-план и заверши <done />, либо задай 2–4 уточняющих вопроса без чеклиста и заверши <done />. Не выдумывай чеклист, если выбор всё ещё неоднозначен.';
+  'Это последний шаг. Прекрати исследование — не вызывай search_code, read_file и list_directory. Либо сразу выдай полный markdown-план и заверши <done />, либо выдай <plan_questions> с 2–4 уточняющими вопросами <question> и заверши <done />. Не выдумывай чеклист, если выбор всё ещё неоднозначен. Не задавай вопросы свободным markdown.';
 
 const FINISH_NUDGE_AGENT_EN =
   'This is the last step. Do not emit further tool tags. Give a short report of the result and end with <done />.';
@@ -806,9 +807,9 @@ const PLAN_CONTINUE_NUDGE_RU =
   'План не завершён (нет <done />). Продолжи чеклист с того места, где остановился, и в конце обязательно поставь <done />. Не начинай план заново.';
 
 const NO_PLAN_NUDGE_EN =
-  'There is no plan. The previous reply contained only <thought> and <done />. Write the `- [ ]` checklist as plain text after </thought>, then <done />. An empty project is not a reason to stop.';
+  'There is no plan. The previous reply contained only <thought> and <done />. Write the `- [ ]` checklist as plain text after </thought>, then <done />. If a user decision is required, emit <plan_questions> instead of inventing a checklist. An empty project is not a reason to stop.';
 const NO_PLAN_NUDGE_RU =
-  'Плана нету. Предыдущий ответ содержал только <thought> и <done />. Выдай пункты `- [ ]` обычным текстом после </thought> и только потом <done />. Пустой проект — не повод останавливаться.';
+  'Плана нету. Предыдущий ответ содержал только <thought> и <done />. Выдай пункты `- [ ]` обычным текстом после </thought> и только потом <done />. Если нужно решение пользователя, выдай <plan_questions>, а не выдуманный чеклист. Пустой проект — не повод останавливаться.';
 
 /** Refused mode switches in a row. Stops before the general self-correction cap of 10. */
 const MAX_CONSECUTIVE_SWITCH_REFUSALS = 3;
@@ -822,11 +823,9 @@ function joinPlanMarkdown(accumulated: string, step: string): string {
   return accumulated || step;
 }
 
-/** User-facing questions with `<done />` and no checklist finish Phase 1. */
-function isClarifyingPlanReply(planMarkdown: string): boolean {
-  const text = planMarkdown.trim();
-  if (!text || hasPlanTasks(text)) return false;
-  return text.includes('?');
+/** Structured questions finish this planning turn and wait for the survey. */
+function isClarifyingPlanReply(assistantReply: string): boolean {
+  return hasPlanQuestions(assistantReply);
 }
 
 /** `<done />` in plan drafting before any checklist exists, while a retry is still allowed. */
@@ -835,6 +834,7 @@ function isPrematureEmptyPlan(opts: {
   done: boolean;
   finishReason: string;
   planMarkdown: string;
+  assistantReply: string;
   retries: number;
 }): boolean {
   return (
@@ -842,7 +842,7 @@ function isPrematureEmptyPlan(opts: {
     opts.done &&
     opts.finishReason !== 'length' &&
     !hasPlanTasks(opts.planMarkdown) &&
-    !isClarifyingPlanReply(opts.planMarkdown) &&
+    !isClarifyingPlanReply(opts.assistantReply) &&
     opts.retries < MAX_EMPTY_PLAN_RETRIES
   );
 }
@@ -1944,6 +1944,7 @@ async function runAgentLoop(opts: {
     appendSessionMessage(sessionId, { ...msg, agentTurnId });
   const runSignal = () => opts.signal;
   let accumulatedPlanMarkdown = '';
+  let lastPlanAssistantReply = '';
   let explicitPlan: string | null = null;
   let sawExplicitPlan = false;
   let draftingThisRun = false;
@@ -2523,6 +2524,7 @@ async function runAgentLoop(opts: {
         done: parsed.done,
         finishReason,
         planMarkdown: combinedPlanMd,
+        assistantReply: fullResponse,
         retries: emptyPlanRetries,
       });
       const exhaustedEmptyPlan =
@@ -2563,8 +2565,9 @@ async function runAgentLoop(opts: {
 
       apiMessages = [...apiMessages, { role: 'assistant', content: fullResponse }];
 
-      if (mode === 'plan' && stepPlanMd) {
-        accumulatedPlanMarkdown = combinedPlanMd;
+      if (mode === 'plan') {
+        lastPlanAssistantReply = fullResponse;
+        if (stepPlanMd) accumulatedPlanMarkdown = combinedPlanMd;
       }
 
       const feedbackParts: string[] = [];
@@ -2983,7 +2986,10 @@ async function runAgentLoop(opts: {
           ? explicitPlan
           : accumulatedPlanMarkdown.trim()
             ? accumulatedPlanMarkdown
-            : null,
+            : lastPlanAssistantReply.trim()
+              ? lastPlanAssistantReply
+              : null,
+        lastPlanAssistantReply,
       );
     }
     notePhase(sessionId, null, hooks, opts.signal);

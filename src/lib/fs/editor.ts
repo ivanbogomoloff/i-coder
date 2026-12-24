@@ -550,10 +550,12 @@ export async function openMediaTab(path: string) {
     return;
   }
   const fs = getWorkspace();
-  if (!fs?.readBytes) {
+  if (!fs) {
     throw new Error(tr('lib.fs.unsupportedFs'));
   }
-  await fs.readBytes(path);
+  if (!(await fs.exists(path))) {
+    throw new Error(tr('lib.fs.fileNotFound', { path }));
+  }
   if (isSvgPath(path)) {
     svgPreviewPaths.update((cur) => {
       if (cur.has(path)) return cur;
@@ -761,14 +763,10 @@ export async function restoreOpenTabs(): Promise<void> {
     if (seenFile.has(path)) continue;
     seenFile.add(path);
     if (isBinaryMediaPath(path)) {
-      if (fs?.readBytes) {
-        try {
-          await fs.readBytes(path);
-          mediaKept.add(path);
-        } catch {
-          missing.add(path);
-        }
-      } else {
+      try {
+        if (await fs.exists(path)) mediaKept.add(path);
+        else missing.add(path);
+      } catch {
         missing.add(path);
       }
       continue;

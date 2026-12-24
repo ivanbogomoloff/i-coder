@@ -69,7 +69,9 @@
     planState,
     focusExistingPlanTab,
     setPlanStatus,
+    clearPlanQuestions,
   } from '../lib/stores/plan';
+  import { formatPlanAnswersMessage } from '../lib/agent/plan-questions';
   import { planMentionBody } from '../lib/plan/mention';
   import { parseDisplaySegments, type DisplaySegment } from '../lib/agent/display-segments';
   import {
@@ -921,6 +923,9 @@
     const userText = rawText;
     const maskedParts = parts;
     const sessionId = activeSessionId();
+    if ($chatMode === 'plan' && ($planState?.questions?.length ?? 0) > 0) {
+      clearPlanQuestions(sessionId);
+    }
     try {
       await runAgent(
         userText,
@@ -953,6 +958,31 @@
     const text = option.trim();
     if (!text) return;
     void deliverPrompt(text);
+  }
+
+  async function submitPlanQuestions(answers: Record<string, string>) {
+    if (busy || stopCooldown) return;
+    const questions = $planState?.questions ?? [];
+    if (!questions.length) return;
+    const text = formatPlanAnswersMessage(questions, answers, $locale === 'ru');
+    pinBottom = true;
+    const sessionId = activeSessionId();
+    clearPlanQuestions(sessionId);
+    try {
+      await runAgent(
+        text,
+        {
+          confirmDangerous: onConfirm,
+          openFile: onOpenFile,
+          onError: onToast,
+        },
+        [],
+        [],
+        sessionId,
+      );
+    } catch {
+      /* runAgent reports through onError */
+    }
   }
 
   async function retryError(errorId: string) {
@@ -2144,6 +2174,7 @@
       {onOpenFile}
       {onToast}
       onPickAnswer={pickAnswer}
+      onSubmitPlanQuestions={(answers) => void submitPlanQuestions(answers)}
       onRetry={(id) => void retryError(id)}
       onRetryUser={(id) => void retryUser(id)}
       onShowPersonalData={(id) => void showPersonalDataFiles(id)}

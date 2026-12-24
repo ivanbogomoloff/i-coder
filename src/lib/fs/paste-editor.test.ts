@@ -167,11 +167,22 @@ describe('paste editor tabs', () => {
     expect(getPasteMedia('__paste__/screenshot-9.png')?.bytes).toEqual(new Uint8Array([1]));
   });
 
-  it('opens a media tab on a cloud workspace that can read bytes', async () => {
+  it('opens a media tab without reading the whole file', async () => {
+    exists.mockResolvedValue(true);
     await openMediaTab('shot.png');
-    expect(readBytes).toHaveBeenCalledWith('shot.png');
+    expect(exists).toHaveBeenCalledWith('shot.png');
+    expect(readBytes).not.toHaveBeenCalled();
     expect(get(ui).activeTab).toBe('shot.png');
     expect(get(ui).openTabs).toContain('shot.png');
+  });
+
+  it('opens an mp4 tab without reading the whole file', async () => {
+    exists.mockResolvedValue(true);
+    await openMediaTab('clip.mp4');
+    expect(exists).toHaveBeenCalledWith('clip.mp4');
+    expect(readBytes).not.toHaveBeenCalled();
+    expect(get(ui).activeTab).toBe('clip.mp4');
+    expect(get(ui).openTabs).toContain('clip.mp4');
   });
 
   it('cancels save when the name prompt returns null', async () => {

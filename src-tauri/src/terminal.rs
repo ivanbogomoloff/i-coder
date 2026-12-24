@@ -191,6 +191,19 @@ fn refused(message: &str, cwd: String) -> AgentRunResult {
     }
 }
 
+fn unparsed_failed(cwd: String) -> AgentRunResult {
+    AgentRunResult {
+        output: String::new(),
+        stderr: "The command could not be parsed for the safety check. The command was not run. Rewrite it as a simpler command or a heredoc body and send a new <run_command>. Do not retry the same text.".to_string(),
+        cwd,
+        exit_code: EXIT_SYNTAX,
+        timed_out: false,
+        truncated: false,
+        still_running: false,
+        elapsed_sec: 0,
+    }
+}
+
 fn syntax_failed(bash_stderr: &str, cwd: String) -> AgentRunResult {
     let detail = bash_stderr.trim();
     let stderr = if detail.is_empty() {
@@ -1144,19 +1157,25 @@ pub async fn agent_run_command(
         let _leave = LeaveCommand(session.clone());
 
         let cwd = current_cwd(&session);
-        if let policy::Verdict::Ask(reasons) = policy::check(&command, &session.cwd, Path::new(&cwd)) {
-            match request_approval(&app, &state, &session_id, &command, reasons).await {
-                Ok(true) => {}
-                Ok(false) => {
-                    return Ok(refused("Команда отклонена пользователем", current_cwd(&session)));
+        match policy::check(&command, &session.cwd, Path::new(&cwd)) {
+            policy::Verdict::Allow => {}
+            policy::Verdict::Ask(reasons) => {
+                match request_approval(&app, &state, &session_id, &command, reasons).await {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        return Ok(refused("Команда отклонена пользователем", current_cwd(&session)));
+                    }
+                    Err(message) if message == APPROVAL_TIMEOUT_ERROR => {
+                        return Ok(refused(
+                            "Превышено время ожидания подтверждения. Не повторяй эту команду без явного ответа пользователя.",
+                            current_cwd(&session),
+                        ));
+                    }
+                    Err(message) => return Err(message),
                 }
-                Err(message) if message == APPROVAL_TIMEOUT_ERROR => {
-                    return Ok(refused(
-                        "Превышено время ожидания подтверждения. Не повторяй эту команду без явного ответа пользователя.",
-                        current_cwd(&session),
-                    ));
-                }
-                Err(message) => return Err(message),
+            }
+            policy::Verdict::Unparsed => {
+                return Ok(unparsed_failed(current_cwd(&session)));
             }
         }
 
@@ -2086,6 +2105,7 @@ pub fn shutdown_all(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::{find_done_marker, finish_output, strip_ansi, truncate_tail, OUTPUT_LIMIT};
+    use std::path::Path;
 
     fn osc_d(nonce: &str, seq: u64, code: i32, cwd: &str) -> String {
         format!("\u{1b}]633;IC:{nonce}:D:{seq}:{code}:{cwd}\u{7}")
@@ -2500,6 +2520,19 @@ mod tests {
         assert!(result.stderr.contains("Fix the command"));
         assert!(result.stderr.contains("bash: line 1: syntax error"));
         assert!(result.output.is_empty());
+    }
+
+    #[test]
+    fn unparsed_command_is_not_run() {
+        let result = super::unparsed_failed("/tmp".into());
+        assert_eq!(result.exit_code, super::EXIT_SYNTAX);
+        assert!(result.stderr.contains("could not be parsed"));
+        assert!(result.stderr.contains("was not run"));
+        assert!(result.output.is_empty());
+        assert_eq!(
+            super::policy::check("echo \"unterminated", Path::new("/home/user/project"), Path::new("/home/user/project")),
+            super::policy::Verdict::Unparsed
+        );
     }
 
     #[cfg(unix)]

@@ -83,6 +83,26 @@ export type ActivityGroup = {
   blocks: ActivityBlock[];
 };
 
+/**
+ * Action used to draw a block. Tool-only results (no matching XML tag in the
+ * assistant reply) still get a synthetic action so the history row can render.
+ */
+export function activityBlockAction(
+  block: ActivityBlock,
+): Extract<DisplaySegment, { kind: 'action' }> | undefined {
+  if (block.seg) return block.seg;
+  const name = block.result?.toolName?.trim();
+  if (!name || name === 'poll_command' || name === 'browser_snapshot') return undefined;
+  return {
+    kind: 'action',
+    name,
+    path: block.result?.toolPath,
+    attrs: '',
+    body: '',
+    selfClosing: true,
+  };
+}
+
 /** Display-only classification. Stage tags are not an activity. */
 export function activityKind(name: string): ActivityKind | null {
   if (SWITCH_ACTIONS.has(name)) return 'switch';

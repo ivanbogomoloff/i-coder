@@ -333,7 +333,7 @@ const EDIT_AGENT = `<edit_file path="relative/path.ext">
 ...new lines...
 >>>>>>> REPLACE
 </edit_file>
-(Modifies an EXISTING file. SEARCH block must match exactly, be whitespace-sensitive, and unique in the file. Keep SEARCH as small as possible. Empty REPLACE deletes SEARCH lines. Never wrap SEARCH/REPLACE in markdown fences. You can emit multiple <edit_file> tags for different files in one turn. Always close with </edit_file>).`;
+(Modifies an EXISTING file. SEARCH block must match exactly, be whitespace-sensitive, and unique in the file. Keep SEARCH as small as possible. Empty REPLACE deletes SEARCH lines. Never wrap SEARCH/REPLACE in markdown fences. Never use placeholders or comments like // ... existing code ... inside SEARCH or REPLACE blocks. SEARCH must be the exact current file text. Put several edits of the same file in one <edit_file> as several hunks. You can emit multiple <edit_file> tags for different files in one turn. Always close with </edit_file>).`;
 
 const READ_AGENT = `<read_file path="relative/path.ext" start_line="1" end_line="100"/>
 (Read before editing. Context-saving rule: For files longer than about 200 lines, you are FORBIDDEN to read the whole file. Read only the needed range using start_line and end_line to save context tokens. Read the whole file (omit both lines) only when it is short, about 200 lines or less. ${parsedDocumentReadHint('write')})`;
@@ -353,7 +353,7 @@ const EDIT_TERMINAL = `- <edit_file path="relative/path.ext"> with SEARCH/REPLAC
 =======
 ...new lines...
 >>>>>>> REPLACE
-  The SEARCH block must match the file exactly (whitespace-sensitive) and be unique in the file. Keep SEARCH as small as possible. An empty REPLACE deletes the SEARCH lines. Never wrap SEARCH/REPLACE in markdown fences. Always close with </edit_file>. You can edit several files in one turn.`;
+  The SEARCH block must match the file exactly (whitespace-sensitive) and be unique in the file. Keep SEARCH as small as possible. An empty REPLACE deletes the SEARCH lines. Never wrap SEARCH/REPLACE in markdown fences. Never use placeholders or comments like // ... existing code ... inside SEARCH or REPLACE blocks. SEARCH must be the exact current file text. Put several edits of the same file in one <edit_file> as several hunks. Always close with </edit_file>. You can edit several files in one turn.`;
 
 export const SEARCH_REPLACE_READ_NOTE =
   'Префикс N| — номер строки, не часть файла. Не копируй его в SEARCH/REPLACE.';

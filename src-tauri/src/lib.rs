@@ -18,6 +18,7 @@ mod web_search;
 // Read so a new icon file rebuilds this crate and re-embeds the dock icon.
 const _: &str = env!("ICODER_ICON_STAMP");
 
+use tauri::Manager;
 use tauri_plugin_fs::FsExt;
 use tauri_plugin_opener::OpenerExt;
 
@@ -102,9 +103,15 @@ fn allow_project_dir(app: tauri::AppHandle, path: String) -> Result<(), String> 
     app.fs_scope()
         .allow_directory(&raw, true)
         .map_err(|err| err.to_string())?;
+    app.asset_protocol_scope()
+        .allow_directory(&raw, true)
+        .map_err(|err| err.to_string())?;
     if let Ok(canon) = std::fs::canonicalize(&raw) {
         if canon != raw {
             app.fs_scope()
+                .allow_directory(&canon, true)
+                .map_err(|err| err.to_string())?;
+            app.asset_protocol_scope()
                 .allow_directory(&canon, true)
                 .map_err(|err| err.to_string())?;
         }

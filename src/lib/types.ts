@@ -322,12 +322,20 @@ export type PersistedPlanTask = {
   progress: PlanTaskProgress;
 };
 
+export type PlanQuestion = {
+  id: string;
+  prompt: string;
+  options: string[];
+};
+
 export type PersistedPlan = {
   /** Stable archive id; set when the plan first becomes ready. */
   id?: string;
   markdown: string;
   tasks: PersistedPlanTask[];
   status: PlanStatus;
+  /** Unanswered clarifying questions. The plan stays drafting until they are answered. */
+  questions?: PlanQuestion[];
 };
 
 export type EditorPaneId = 'main' | 'split';

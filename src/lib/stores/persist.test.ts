@@ -8,6 +8,7 @@ import {
   loadPersist,
   parseModelsSettings,
   savePersist,
+  normalizePlan,
 } from './persist';
 import { createIcoderLiteBuiltinModel, modelReplyLanguage } from '../types';
 import { getDefaultLocale, productFeatures, registerProduct, resetDefaultLocale } from '../product/features';
@@ -465,5 +466,27 @@ describe('ui locale', () => {
       JSON.stringify({ ...defaultPersist(), ui: { ...defaultPersist().ui, locale: 'de' } }),
     );
     expect(loadPersist().ui.locale).toBe('ru');
+  });
+});
+
+describe('normalizePlan questions', () => {
+  it('keeps clarifying questions and does not restore a ready status', () => {
+    const plan = normalizePlan({
+      markdown: '- [ ] CREATE (`index.html`): Страница.',
+      tasks: [
+        {
+          id: 't1',
+          action: 'CREATE',
+          filePath: 'index.html',
+          description: 'Страница.',
+          completed: false,
+          progress: 'pending',
+        },
+      ],
+      status: 'ready',
+      questions: [{ id: 'q1', prompt: 'Какой объём?', options: ['Прототип'] }],
+    });
+    expect(plan?.status).toBe('drafting');
+    expect(plan?.questions).toEqual([{ id: 'q1', prompt: 'Какой объём?', options: ['Прототип'] }]);
   });
 });

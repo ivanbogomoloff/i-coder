@@ -1,5 +1,6 @@
 import type { PlanTaskProgress } from '../types';
 import { parseDisplaySegments } from './display-segments';
+import { parsePlanQuestions, stripPlanQuestions } from './plan-questions';
 
 export type PlanTask = {
   id: string;
@@ -289,14 +290,16 @@ export function extractPlanMarkdown(assistantReply: string): string {
     .filter((s): s is Extract<typeof s, { kind: 'text' }> => s.kind === 'text')
     .map((s) => s.body.trim())
     .filter(Boolean);
-  if (texts.length) return stripPlanContextLeak(texts.join('\n\n'));
+  if (texts.length) return stripPlanQuestions(stripPlanContextLeak(texts.join('\n\n')));
 
   const thoughts = segments
     .filter((s): s is Extract<typeof s, { kind: 'thought' }> => s.kind === 'thought')
     .map((s) => s.body.trim())
     .filter(Boolean);
   const thoughtMd = thoughts.join('\n\n').trim();
-  if (thoughtMd && parsePlanTasks(thoughtMd).length > 0) return stripPlanContextLeak(thoughtMd);
+  if (thoughtMd && parsePlanTasks(thoughtMd).length > 0) {
+    return stripPlanQuestions(stripPlanContextLeak(thoughtMd));
+  }
   return '';
 }
 
@@ -312,6 +315,7 @@ export function hasPlanTasks(markdownOrReply: string): boolean {
  */
 export function isPlanReplyEmpty(assistantReply: string): boolean {
   if (hasPlanTasks(assistantReply)) return false;
+  if (parsePlanQuestions(assistantReply).length) return false;
   return !extractPlanMarkdown(assistantReply).trim();
 }
 

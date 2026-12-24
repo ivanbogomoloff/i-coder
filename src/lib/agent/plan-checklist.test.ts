@@ -195,6 +195,21 @@ describe('extractPlanMarkdown', () => {
     expect(markdown).toContain('Обновить разметку.');
     expect(parsePlanTasks(markdown).map((t) => t.filePath)).toEqual(['index.html']);
   });
+
+  it('drops plan_questions from the plan markdown', () => {
+    const reply = [
+      '<thought>План.</thought>',
+      '- [ ] CREATE (`index.html`): Страница.',
+      '<plan_questions>',
+      '  <question id="q1"><prompt>Какой объём?</prompt></question>',
+      '</plan_questions>',
+      '<done />',
+    ].join('\n');
+    const markdown = extractPlanMarkdown(reply);
+    expect(markdown).toContain('index.html');
+    expect(markdown).not.toContain('plan_questions');
+    expect(markdown).not.toContain('Какой объём?');
+  });
 });
 
 describe('isSearchRefusalDraft', () => {
@@ -295,6 +310,26 @@ describe('upsertPlanReady', () => {
     expect(plan?.status).toBe('ready');
     expect(plan?.tasks).toHaveLength(1);
     expect(plan?.tasks[0].filePath).toBe('index.html');
+  });
+
+  it('keeps a checklist drafting while clarifying questions are unanswered', () => {
+    upsertPlanReady(
+      [
+        '<thought>План.</thought>',
+        '- [ ] CREATE (`index.html`): Страница.',
+        '<plan_questions>',
+        '  <question id="q1"><prompt>Какой объём?</prompt><option>Прототип</option></question>',
+        '</plan_questions>',
+        '<done />',
+      ].join('\n'),
+    );
+    const plan = get(planState);
+    expect(plan?.status).toBe('drafting');
+    expect(plan?.tasks).toHaveLength(1);
+    expect(plan?.questions).toEqual([
+      { id: 'q1', prompt: 'Какой объём?', options: ['Прототип'] },
+    ]);
+    expect(plan?.markdown).not.toContain('plan_questions');
   });
 });
 

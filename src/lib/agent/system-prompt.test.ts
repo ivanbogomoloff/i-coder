@@ -33,10 +33,12 @@ describe('web search tools', () => {
       expect(prompt).not.toContain('<web_search');
       expect(prompt).not.toContain('<fetch_page_text');
     }
-    const vagueAt = XML_PLAN_SYSTEM_PROMPT_EN.indexOf('VAGUE REQUESTS');
+    const vagueAt = XML_PLAN_SYSTEM_PROMPT_EN.indexOf('CLARIFYING QUESTIONS');
     expect(vagueAt).toBeGreaterThan(0);
     const vague = XML_PLAN_SYSTEM_PROMPT_EN.slice(vagueAt);
-    expect(vague).toContain('do NOT invent a checklist');
+    expect(vague).toContain('<plan_questions>');
+    expect(vague).toContain('Do not ask in free markdown');
+    expect(vague).not.toContain('questions in markdown');
     expect(vague).not.toContain(REFUSAL);
     expect(XML_PLAN_SYSTEM_PROMPT_EN).toContain('search_code, read_file, or list_directory');
   });
@@ -141,7 +143,7 @@ describe('english system prompts', () => {
     expect(XML_PLAN_SYSTEM_PROMPT_EN).not.toContain('ACTION (Файл:');
     expect(XML_PLAN_SYSTEM_PROMPT_EN).not.toContain('start_stage');
     expect(PLAN_CONTINUE_LINE_EN).toContain('search_code, read_file, or list_directory');
-    expect(PLAN_CONTINUE_LINE_EN).toContain('no checklist');
+    expect(PLAN_CONTINUE_LINE_EN).toContain('<plan_questions>');
     expect(PLAN_CONTINUE_LINE_EN).toContain('rewrite the whole plan');
     expect(PLAN_CONTINUE_LINE_EN).not.toContain('25 checklist');
     expect(XML_PLAN_SYSTEM_PROMPT_EN).toContain('OUTSIDE tags');
@@ -159,6 +161,9 @@ describe('english system prompts', () => {
     );
     expect(XML_AGENT_SYSTEM_PROMPT_EN).toContain('[PLAN MODE]');
     expect(XML_AGENT_SYSTEM_PROMPT_EN).toContain('do NOT change files');
+    expect(XML_AGENT_SYSTEM_PROMPT_EN).toContain('// ... existing code ...');
+    expect(XML_AGENT_SYSTEM_PROMPT_EN).not.toContain('MASS FILE WORK');
+    expect(XML_AGENT_SYSTEM_PROMPT_EN).not.toContain('python3 -c');
     expect(PHASE1_PLAN_SYSTEM_NOTE).toContain('PHASE 1 — PLANNING & ARCHITECTURE');
     expect(PHASE1_PLAN_SYSTEM_NOTE).toContain('rewrite it in full');
     expect(PHASE1_PLAN_SYSTEM_NOTE).toContain('.gitkeep');
@@ -353,6 +358,23 @@ describe('terminal mode prompt and snapshot', () => {
     expect(XML_TERMINAL_SYSTEM_PROMPT_EN).toContain('# COMMAND SHAPE');
     expect(XML_TERMINAL_SYSTEM_PROMPT_EN).toContain("&quot;");
     expect(XML_TERMINAL_SYSTEM_PROMPT_EN).toContain("python3 - << 'EOF'");
+    expect(XML_TERMINAL_SYSTEM_PROMPT_EN).toContain('MASS FILE WORK');
+    expect(XML_TERMINAL_SYSTEM_PROMPT_EN).toContain('python3 -c');
+    expect(XML_TERMINAL_SYSTEM_PROMPT_EN).toContain('temporary file deleted afterwards');
+    expect(XML_TERMINAL_SYSTEM_PROMPT_EN).toContain('The script may rewrite project files');
+    expect(XML_TERMINAL_SYSTEM_PROMPT_EN).toContain('// ... existing code ...');
+    expect(XML_TERMINAL_SYSTEM_PROMPT_EN).toContain(
+      '<thought>1–3 sentences in the reply language from the language directive</thought>',
+    );
+    expect(XML_TERMINAL_SYSTEM_PROMPT_EN).not.toContain(
+      'Delete, rename and move are not available in this mode',
+    );
+    expect(XML_TERMINAL_SYSTEM_PROMPT_EN).toContain(
+      'delete_file, rename_file, and delete_directory tags are not available',
+    );
+    expect(XML_TERMINAL_SYSTEM_PROMPT_EN).toContain(
+      "rm is allowed only for the agent's temporary script",
+    );
     expect(XML_TERMINAL_SYSTEM_PROMPT_EN).toContain('do not retry the same text with more escaping');
     expect(XML_TERMINAL_SYSTEM_PROMPT_EN).toContain('Never ignore a non-zero exit_code');
     expect(XML_TERMINAL_SYSTEM_PROMPT_EN).toContain('stdout and stderr merged');
@@ -511,6 +533,11 @@ describe('general agent prompt', () => {
     expect(prompt).toContain('Name the files changed, if any');
     expect(prompt).toContain('web_search and fetch_page_text');
     expect(prompt).toContain('active <mode_protocol>');
+    expect(prompt).toContain('MASS FILE WORK');
+    expect(prompt).toContain('switch to terminal and run a one-off Python script');
+    expect(prompt).toContain(
+      '<thought>1–3 sentences in the reply language from the language directive</thought>',
+    );
     expect(prompt).not.toContain('<run_command command=');
     expect(prompt).not.toContain('You are an autonomous coding agent');
   });
@@ -519,6 +546,7 @@ describe('general agent prompt', () => {
     const prompt = buildImmutableSystemPrompt({ ...base, terminalAvailable: false, webTools: false, mcpTools: false });
     expect(prompt).not.toContain('<switch_mode mode="terminal"/>');
     expect(prompt).not.toContain('- terminal —');
+    expect(prompt).not.toContain('MASS FILE WORK');
     expect(prompt).not.toContain('web_search and fetch_page_text');
     expect(prompt).toContain('<switch_mode mode="code"/>');
     expect(prompt).toContain('<switch_mode mode="browser"/>');
@@ -528,6 +556,8 @@ describe('general agent prompt', () => {
     const direct = buildImmutableSystemPrompt({ ...base, mode: 'agent' });
     expect(direct).toContain('No shell access');
     expect(direct).toContain('Web IDE');
+    expect(direct).not.toContain('MASS FILE WORK');
+    expect(direct).not.toContain('python3 -c');
     const injected = buildModeProtocolBlock({
       mode: 'agent',
       webTools: false,
@@ -536,6 +566,8 @@ describe('general agent prompt', () => {
     });
     expect(injected).toContain('<mode_protocol mode="code">');
     expect(injected).toContain('switch turn to terminal');
+    expect(injected).toContain('mass analysis, parsing, or refactoring go to terminal');
+    expect(injected).toContain('New modules and targeted refactors stay in code');
     expect(injected).not.toContain('Web IDE');
     expect(injected).not.toContain('No shell access');
     expect(injected).toContain('SWITCH TURN EXCEPTION');

@@ -26,12 +26,22 @@
   import { agentTurnDiff } from '../lib/agent/agent-review';
   import { openAgentDiff } from '../lib/git/diff-tab';
   import {
+    activityBlockAction,
     buildActivityGroups,
     isExploreOnlyActivity,
     latestActivityStatus,
     switchModeStatus,
     type ActivityGroup,
   } from '../lib/agent/activity-groups';
+  import {
+    errorFollowsDisplayGroup,
+    errorFollowsDisplaySingle,
+    hideLiveUnfinishedActivity,
+    shouldRenderAnswerCard,
+    shouldRenderAssistantSingle,
+    shouldRenderToolSingle,
+    shouldShowAnswerActivity,
+  } from '../lib/agent/answer-visibility';
   import {
     isProviderHttpErrorStatus,
     providerChatErrorShowsCode,
@@ -62,6 +72,7 @@
   import { formatAskAnswersForCopy } from '../lib/chat/answer-options';
   import { reportToastError, type ToastHandler } from '../lib/toast';
   import ChatMessage from './ChatMessage.svelte';
+  import PlanQuestionsForm from './PlanQuestionsForm.svelte';
   import ChatPaywallMessage from './ChatPaywallMessage.svelte';
   import ChatActivityBubble from './ChatActivityBubble.svelte';
   import ContextMenu, { type MenuItem } from './ContextMenu.svelte';
@@ -91,6 +102,7 @@
     onOpenFile = () => {},
     onToast,
     onPickAnswer,
+    onSubmitPlanQuestions,
     onRetry,
     onRetryUser,
     onShowPersonalData,
@@ -110,6 +122,7 @@
     onOpenFile?: (path: string) => void;
     onToast: ToastHandler;
     onPickAnswer?: (option: string) => void;
+    onSubmitPlanQuestions?: (answers: Record<string, string>) => void;
     onRetry?: (errorId: string) => void;
     onRetryUser?: (userMsgId: string) => void;
     onShowPersonalData?: (errorId: string) => void;
@@ -328,6 +341,7 @@
     return segmentsOf(content).filter((seg) => {
       if (seg.kind === 'done' || seg.kind === 'context_tag') return false;
       if (hidePlanExtras && seg.kind === 'text') return false;
+      if (seg.kind === 'action' && seg.name === 'plan_questions') return false;
       if (
         hidePlanExtras &&
         seg.kind === 'action' &&
@@ -484,6 +498,12 @@
 
   function isExploreError(content?: string): boolean {
     return !!content && /^Error\b/i.test(content.trim());
+  }
+
+  /** First line of a kept explore error, without the rest of the tool dump. */
+  function exploreErrorStatus(content?: string): string {
+    if (!isExploreError(content)) return '';
+    return content!.trim().split('\n')[0] ?? '';
   }
 
   function textSegments(segs: DisplaySegment[]) {
@@ -791,11 +811,12 @@
           {@const detailsKey = `${listKey}:${group.kind}`}
           {@const groupThoughts = group.kind === 'explore' ? thoughts : []}
           {@const visibleBlocks = group.blocks.filter((block) => {
-            if (!block.seg) return false;
+            const seg = activityBlockAction(block);
+            if (!seg) return false;
             if (!keepExploreErrors && group.kind === 'explore' && isExploreError(block.result?.content)) {
               return false;
             }
-            if (block.seg?.name === 'poll_command') return false;
+            if (seg.name === 'poll_command') return false;
             return true;
           })}
           {#if visibleBlocks.length || groupThoughts.length}
@@ -813,8 +834,8 @@
               <p class="plan-thought">{body}</p>
             {/each}
             {#each visibleBlocks as block (block.key)}
-              {#if block.seg}
-                {@const seg = block.seg}
+              {@const seg = activityBlockAction(block)}
+              {#if seg}
                 {@const filePath = seg.path && FILE_OPEN_ACTIONS.has(seg.name) ? seg.path : ''}
                 {@const hasDiff = !!(
                   filePath &&
@@ -874,7 +895,6 @@
                   />
                 {:else}
                   {@const sql = seg.name === 'db' ? dbQueryText(seg.attrs, seg.body) : ''}
-                  {@const payload = otherActionText(seg, block.result)}
                   {@const urlTitle =
                     seg.name === 'fetch_page_text' && seg.path
                       ? $t('chat.activity.urlRequest', { url: seg.path })
@@ -884,25 +904,38 @@
                       ? $t('chat.activity.listDirectoryTitle', { path: seg.path })
                       : $t('chat.activity.listDirectory')
                     : ''}
-                  <ChatActivityBubble
-                    title={urlTitle || dirTitle || seg.path || actionTip(seg.name, seg.incomplete)}
-                    titleHint={payload}
-                    code={payload}
-                    language={actionLang(seg)}
-                    path={filePath}
-                    canExpand={needsBubbleExpand([payload])}
-                    time={activityTimeLabel(block.at)}
-                    timeTitle={activityTimeTitle(block.at)}
-                    onTitle={
-                      filePath
-                        ? () => openPath(pathToOpen(filePath))
-                        : DIR_REVEAL_ACTIONS.has(seg.name) && seg.path && seg.path !== './'
-                          ? () => void revealTreePath(seg.path ?? '')
-                          : sql && dbClientSession
-                            ? () => openReviewedSql(sql)
-                            : undefined
-                    }
-                  />
+                  {@const bubbleTitle =
+                    urlTitle || dirTitle || seg.path || actionTip(seg.name, seg.incomplete)}
+                  {@const openBubble = filePath
+                    ? () => openPath(pathToOpen(filePath))
+                    : DIR_REVEAL_ACTIONS.has(seg.name) && seg.path && seg.path !== './'
+                      ? () => void revealTreePath(seg.path ?? '')
+                      : sql && dbClientSession
+                        ? () => openReviewedSql(sql)
+                        : undefined}
+                  {#if group.kind === 'explore'}
+                    <ChatActivityBubble
+                      title={bubbleTitle}
+                      titleHint={bubbleTitle}
+                      status={keepExploreErrors ? exploreErrorStatus(block.result?.content) : ''}
+                      time={activityTimeLabel(block.at)}
+                      timeTitle={activityTimeTitle(block.at)}
+                      onTitle={openBubble}
+                    />
+                  {:else}
+                    {@const payload = otherActionText(seg, block.result)}
+                    <ChatActivityBubble
+                      title={bubbleTitle}
+                      titleHint={payload}
+                      code={payload}
+                      language={actionLang(seg)}
+                      path={filePath}
+                      canExpand={needsBubbleExpand([payload])}
+                      time={activityTimeLabel(block.at)}
+                      timeTitle={activityTimeTitle(block.at)}
+                      onTitle={openBubble}
+                    />
+                  {/if}
                 {/if}
               {/if}
             {/each}
@@ -916,8 +949,14 @@
         {@const meta = answerMetaMessage(g)}
         {@const timeLabel = meta ? formatMsgTime(meta.createdAt) : null}
         {@const attachStream = !!g.streamAttached && !!streaming}
+        {@const errorAfterTurn = errorFollowsDisplayGroup(displayGroups, gi)}
+        {@const keepTurnHistory = !!g.unfinished || errorAfterTurn}
         {@const items = buildAnswerDisplayItems(g.messages, (m) =>
-          answerVisibleSegments(m.content, !!m.planReply, isFinalAssistantMessage(m)),
+          answerVisibleSegments(
+            m.content,
+            !!m.planReply && !keepTurnHistory,
+            !keepTurnHistory && isFinalAssistantMessage(m),
+          ),
         )}
         {@const groups = buildActivityGroups(items)}
         {@const textItems = textItemsOf(items)}
@@ -926,10 +965,19 @@
           : []}
         {@const activityKey = g.messages.map((m) => m.id).join(',')}
         {@const planThoughts = g.messages.some((m) => m.planReply) ? thoughtBodies(items) : []}
-        {@const stepThoughts = g.unfinished ? thoughtBodies(items) : planThoughts}
-        {@const hideLiveUnfinished = !!g.unfinished && busy && !errorEndedTurn}
-        {@const showActivityToggle =
-          (groups.length > 0 || stepThoughts.length > 0) && !attachStream && !hideLiveUnfinished}
+        {@const stepThoughts = keepTurnHistory ? thoughtBodies(items) : planThoughts}
+        {@const hideLiveUnfinished = hideLiveUnfinishedActivity({
+          unfinished: !!g.unfinished,
+          busy,
+          errorAfterTurn,
+          errorEndedTurn,
+        })}
+        {@const showActivityToggle = shouldShowAnswerActivity({
+          groupCount: groups.length,
+          thoughtCount: stepThoughts.length,
+          attachStream,
+          hideLive: hideLiveUnfinished,
+        })}
         {@const activityDefault = !!g.unfinished || (gi === lastAnswerGroupIndex && !busy)}
         {@const activityOpen = activitySectionOpen(activityKey, activityDefault)}
         {@const planMsg = [...g.messages]
@@ -940,10 +988,19 @@
         {@const planPreview = planMsg
           ? planCardPreview(viewPlanId, planMsg.content, $planArchiveIds)
           : ''}
+        {@const pendingQuestions = $planState?.questions ?? []}
+        {@const showPlanQuestions =
+          !g.unfinished &&
+          !attachStream &&
+          !!planMsg &&
+          gi === lastAnswerGroupIndex &&
+          pendingQuestions.length > 0 &&
+          !!onSubmitPlanQuestions}
         {@const showPlanReady =
           !textItems.length &&
           !streamText.length &&
           !!planMsg &&
+          !pendingQuestions.length &&
           (($planState?.tasks?.length ?? 0) > 0 ||
             $planState?.status === 'ready' ||
             canViewPlan ||
@@ -954,8 +1011,20 @@
           !textItems.length &&
           !streamText.length &&
           !showPlanReady &&
+          !showPlanQuestions &&
           isExploreOnlyActivity(groups)}
-        {#if textItems.length || streamText.length || showActivityToggle || showPlanReady || canViewPlan}
+        {#if shouldRenderAnswerCard({
+          unfinished: !!g.unfinished,
+          errorAfterTurn,
+          hideLive: hideLiveUnfinished,
+          messageCount: g.messages.length,
+          textCount: textItems.length,
+          streamTextCount: streamText.length,
+          showActivity: showActivityToggle,
+          showPlanReady,
+          showPlanQuestions,
+          canViewPlan,
+        })}
           <div class="msg assistant final" class:has-activity-toggle={showActivityToggle}>
             {#if showActivityToggle}
               <button
@@ -977,7 +1046,7 @@
                 turnIdOf(g.messages),
                 activityKey,
                 !!g.unfinished || (gi === lastAnswerGroupIndex && !busy),
-                !!g.unfinished,
+                keepTurnHistory,
                 stepThoughts,
               )}
             {/if}
@@ -997,6 +1066,15 @@
                 <ChatMessage
                   role="assistant"
                   text={planPreview ? $t('chat.plan.composedWith', { preview: planPreview }) : $t('chat.plan.composed')}
+                />
+              </div>
+            {/if}
+            {#if showPlanQuestions}
+              <div class="body final-body">
+                <PlanQuestionsForm
+                  questions={pendingQuestions}
+                  disabled={busy || stopCooldown}
+                  onSubmit={(answers) => onSubmitPlanQuestions?.(answers)}
                 />
               </div>
             {/if}
@@ -1120,7 +1198,8 @@
             </div>
           {/if}
         {:else if m.role === 'assistant'}
-          {@const segs = visibleSegments(m.content, !!m.planReply)}
+          {@const errorAfter = errorFollowsDisplaySingle(displayGroups, gi)}
+          {@const segs = visibleSegments(m.content, !!m.planReply && !errorAfter)}
           {@const texts = textSegments(segs)}
           {@const groups = buildActivityGroups(
             buildAnswerDisplayItems(messageWithFollowingTools(m), () => segs),
@@ -1130,10 +1209,17 @@
             seg.kind === 'thought' && seg.body.trim() ? [seg.body.trim()] : [],
           )}
           {@const showActivityToggle =
-            (groups.length > 0 || soloThoughts.length > 0) && !liveTurnIds.has(m.id)}
+            (groups.length > 0 || soloThoughts.length > 0) &&
+            (!liveTurnIds.has(m.id) || errorAfter || errorEndedTurn)}
           {@const activityDefault = soloThoughts.length > 0 || groups.length > 0}
           {@const activityOpen = activitySectionOpen(m.id, activityDefault)}
-          {#if texts.length || soloThoughts.length > 0 || groups.length > 0}
+          {#if shouldRenderAssistantSingle({
+            textCount: texts.length,
+            thoughtCount: soloThoughts.length,
+            groupCount: groups.length,
+            errorAfter: errorAfter || errorEndedTurn,
+            content: m.content,
+          })}
             <div class="msg assistant" class:has-activity-toggle={showActivityToggle}>
               {#if showActivityToggle}
                 <button
@@ -1155,7 +1241,7 @@
                   m.agentTurnId ?? '',
                   m.id,
                   activityDefault,
-                  false,
+                  errorAfter || errorEndedTurn,
                   soloThoughts,
                 )}
               {/if}
@@ -1172,6 +1258,11 @@
                   />
                 </div>
               {/each}
+              {#if !texts.length && !soloThoughts.length && !groups.length && (errorAfter || errorEndedTurn) && m.content.trim()}
+                <div class="body">
+                  <ChatMessage role="assistant" text={m.content} onOpenFile={openPath} />
+                </div>
+              {/if}
               {#if timeLabel}
                 <div class="msg-meta">
                   <span title={formatMsgTimeTitle(m.createdAt)}>{timeLabel}</span>
@@ -1188,20 +1279,30 @@
               {/if}
             </div>
           {/if}
-        {:else if m.role === 'tool' && !liveTurnIds.has(m.id) && !toolCoveredByAssistantFallback(gi)}
+        {:else if m.role === 'tool' && (!liveTurnIds.has(m.id) || errorEndedTurn) && !toolCoveredByAssistantFallback(gi)}
+          {@const errorAfter = errorFollowsDisplaySingle(displayGroups, gi) || errorEndedTurn}
           {@const toolGroups = buildActivityGroups(
             buildAnswerDisplayItems([m], () => []),
           )}
-          {#if toolGroups.length}
+          {#if shouldRenderToolSingle({ groupCount: toolGroups.length, errorAfter, message: m })}
             <div class="msg assistant">
               <div class="role">{$t('chat.role.steps')}</div>
-              {@render activityGroupList(
-                toolGroups,
-                m.agentTurnId ?? '',
-                m.id,
-                true,
-                true,
-              )}
+              {#if toolGroups.length}
+                {@render activityGroupList(
+                  toolGroups,
+                  m.agentTurnId ?? '',
+                  m.id,
+                  true,
+                  true,
+                )}
+              {:else}
+                <ChatActivityBubble
+                  title={toolLabel(m.toolName, m.content)}
+                  titleHint={m.content}
+                  code={m.content}
+                  canExpand={needsBubbleExpand([m.content])}
+                />
+              {/if}
             </div>
           {/if}
         {:else if m.role === 'user'}

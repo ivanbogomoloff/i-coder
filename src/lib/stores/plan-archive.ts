@@ -1,5 +1,6 @@
 import { get, writable } from 'svelte/store';
 import type { PersistedPlan, PlanStatus, PlanTaskProgress } from '../types';
+import { normalizePlanQuestions } from '../agent/plan-questions';
 import { storageGet, storageSet } from '../platform/local-store';
 import { currentProjectKey } from './project-history';
 
@@ -60,7 +61,15 @@ function normalizeArchivedPlan(raw: unknown): PersistedPlan | null {
       ? statusRaw
       : 'ready';
   const id = typeof p.id === 'string' && p.id.trim() ? p.id.trim() : undefined;
-  return { ...(id ? { id } : {}), markdown: p.markdown, tasks, status };
+  const questions = normalizePlanQuestions(p.questions);
+  const nextStatus = questions?.length && status === 'ready' ? 'drafting' : status;
+  return {
+    ...(id ? { id } : {}),
+    markdown: p.markdown,
+    tasks,
+    status: nextStatus,
+    ...(questions?.length ? { questions } : {}),
+  };
 }
 
 function normalizeEntry(raw: unknown): PlanArchiveEntry | null {

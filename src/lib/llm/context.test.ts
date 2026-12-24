@@ -333,7 +333,8 @@ describe('estimateChatContextBreakdown', () => {
     expect(buildImmutableSystemPrompt({ ...base, mode: 'plan' })).toContain(
       'PHASE 1: PLANNING',
     );
-    expect(buildImmutableSystemPrompt({ ...base, mode: 'plan' })).toContain('VAGUE REQUESTS');
+    expect(buildImmutableSystemPrompt({ ...base, mode: 'plan' })).toContain('CLARIFYING QUESTIONS');
+    expect(buildImmutableSystemPrompt({ ...base, mode: 'plan' })).toContain('<plan_questions>');
     expect(
       buildImmutableSystemPrompt({ ...base, provider: 'icoder_lite', mode: 'plan' }),
     ).toContain('PHASE 1: PLANNING');

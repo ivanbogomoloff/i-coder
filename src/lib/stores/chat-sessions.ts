@@ -14,6 +14,7 @@ import { normalizeChatMode } from '../chat-mode';
 import { isDesktop } from '../platform/detect';
 import { normalizeModelRequest } from '../llm/model-request';
 import { isSearchRefusalDraft } from '../agent/plan-checklist';
+import { normalizePlan } from './persist';
 import { activeModelId, bindModelRetarget, bindSessionReset, chatMode, messages, modelRequest, models, ui } from './app';
 import { planState } from './plan-state';
 import {
@@ -710,7 +711,7 @@ function normalizeSession(raw: unknown, mode: ChatMode, request: ModelRequestSet
   if (typeof session.id !== 'string' || !session.id) return null;
   const n = typeof session.n === 'number' && session.n > 0 ? Math.floor(session.n) : 1;
   const history = Array.isArray(session.messages) ? (session.messages as ChatMessage[]) : [];
-  const plan = session.plan && typeof session.plan === 'object' ? (session.plan as PersistedPlan) : null;
+  const plan = normalizePlan(session.plan);
   const draftText = typeof session.draftText === 'string' ? session.draftText : '';
   const modelId = Object.prototype.hasOwnProperty.call(session, 'modelId')
     ? typeof session.modelId === 'string' && session.modelId

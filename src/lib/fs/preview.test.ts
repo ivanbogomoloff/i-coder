@@ -42,6 +42,8 @@ describe('binary media', () => {
     expect(mediaViewerKind('art/logo.svg')).toBe('image');
     expect(isBinaryMediaPath('shot.jpg')).toBe(true);
     expect(isBinaryMediaPath('manual.pdf')).toBe(true);
+    expect(isBinaryMediaPath('clip.mp4')).toBe(true);
+    expect(mediaViewerKind('clip.mp4')).toBe('video');
     expect(isBinaryMediaPath('notes.txt')).toBe(false);
   });
 });

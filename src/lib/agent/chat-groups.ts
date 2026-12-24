@@ -96,8 +96,8 @@ export function isRetryableUserTurn(messages: ChatMessage[], userMsgId: string):
 /**
  * Group chat history for UI: when a user→assistant/tool turn contains a
  * final (<done />) assistant reply, collapse that turn into one answer card.
- * A following error, or a stopped last turn, keeps the unfinished activity
- * as one card, including internal tool feedback in the middle of that turn.
+ * A following error of any kind, or a stopped last turn, keeps the unfinished
+ * activity as one card, including internal tool feedback in that turn.
  * After a finished reply, trailing nudges stay as separate singles.
  *
  * @param streamIsFinal — when true and the last turn has no done yet, treat
@@ -114,12 +114,6 @@ export function groupMessagesForDisplay(
     const m = messages[i];
 
     if (m.role === 'user' || m.role === 'error' || m.role === 'system') {
-      groups.push({ type: 'single', message: m });
-      i++;
-      continue;
-    }
-
-    if (isInternalToolMessage(m)) {
       groups.push({ type: 'single', message: m });
       i++;
       continue;
@@ -144,10 +138,12 @@ export function groupMessagesForDisplay(
     const next = messages[i];
     const errorStop = next?.role === 'error';
     const isLastTurn = i >= messages.length;
-    const attachStream = streamIsFinal && isLastTurn && !hasFinal;
-
+    const attachStream = streamIsFinal && isLastTurn && !hasFinal && !errorStop;
     const unfinishedStop = !hasFinal && turnHasVisibleSteps(turn);
-    if (unfinishedStop && errorStop) {
+
+    // Any error after the turn keeps the whole step card, even if a reply
+    // already contained <done /> and the loop continued afterwards.
+    if (errorStop) {
       groups.push({ type: 'answer', messages: turn, unfinished: true });
     } else if (hasFinal || attachStream) {
       const { kept, trailing } = peelTrailingInternal(turn);
