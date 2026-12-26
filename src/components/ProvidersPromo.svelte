@@ -11,6 +11,7 @@
 
   const providers = $derived([
     { id: 'openai', label: $t('shell.promo.openai') },
+    { id: 'codex', label: 'ChatGPT' },
     { id: 'ollama', label: 'Ollama' },
     { id: 'llamacpp', label: 'llama.cpp' },
     { id: 'anthropic', label: 'Anthropic' },
