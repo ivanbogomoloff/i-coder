@@ -258,7 +258,7 @@ export function otherActionText(seg: ActivityAction, result?: ChatMessage): stri
   if (seg.name === 'run_command') return commandText(seg);
   if (seg.name === 'db') return withResult(dbQueryText(seg.attrs, seg.body), result);
   if (seg.name === 'search_code') {
-    const search = searchQueryLabel(seg.attrs);
+    const search = searchQueryLabel(seg.attrs, seg.body);
     return withResult(search.title || search.query || seg.path || '', result);
   }
   const body = seg.body.replace(/^\r?\n/, '').replace(/\r?\n$/, '').trim();

@@ -159,6 +159,10 @@ describe('english system prompts', () => {
     expect(XML_AGENT_SYSTEM_PROMPT_EN).toContain(
       'do NOT call <read_file> again for a path you already read in this turn',
     );
+    expect(XML_AGENT_SYSTEM_PROMPT_EN).toContain('<search_code path_filter="src/">query</search_code>');
+    expect(XML_AGENT_SYSTEM_PROMPT_EN).not.toContain('<search_code query=');
+    expect(XML_PLAN_SYSTEM_PROMPT_EN).toContain('<search_code path_filter="src/">query</search_code>');
+    expect(XML_PLAN_SYSTEM_PROMPT_EN).not.toContain('<search_code query=');
     expect(XML_AGENT_SYSTEM_PROMPT_EN).toContain('[PLAN MODE]');
     expect(XML_AGENT_SYSTEM_PROMPT_EN).toContain('do NOT change files');
     expect(XML_AGENT_SYSTEM_PROMPT_EN).toContain('// ... existing code ...');
@@ -356,7 +360,9 @@ describe('terminal mode prompt and snapshot', () => {
     expect(XML_TERMINAL_SYSTEM_PROMPT_EN).toContain('du -sh');
     expect(XML_TERMINAL_SYSTEM_PROMPT_EN).toContain('ready to run');
     expect(XML_TERMINAL_SYSTEM_PROMPT_EN).toContain('# COMMAND SHAPE');
-    expect(XML_TERMINAL_SYSTEM_PROMPT_EN).toContain("&quot;");
+    expect(XML_TERMINAL_SYSTEM_PROMPT_EN).toContain('<run_command>ls -la</run_command>');
+    expect(XML_TERMINAL_SYSTEM_PROMPT_EN).not.toContain('<run_command command=');
+    expect(XML_TERMINAL_SYSTEM_PROMPT_EN).not.toContain('&quot;');
     expect(XML_TERMINAL_SYSTEM_PROMPT_EN).toContain("python3 - << 'EOF'");
     expect(XML_TERMINAL_SYSTEM_PROMPT_EN).toContain('[no output]');
     expect(XML_TERMINAL_SYSTEM_PROMPT_EN).toContain('After a heredoc terminator');

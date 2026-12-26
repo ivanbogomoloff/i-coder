@@ -206,7 +206,7 @@ function collectUnclosedWriteErrors(text: string): XmlExecResult[] {
     '',
   );
   const openRe =
-    /<(create_file|edit_file|edit_script|delete_directory|delete_file|rename_file|db)\b([^>]*)>/i;
+    /<(create_file|edit_file|edit_script|delete_directory|delete_file|rename_file|db|search_code)\b([^>]*)>/i;
   const open = openRe.exec(stripped);
   if (!open) return [];
   const kind = open[1].toLowerCase();
@@ -580,12 +580,13 @@ export function parseXmlActions(raw: string, opts?: ParseXmlOptions): ParsedXmlR
         }
         ordered.push({ at: m.index, action: { type: 'db', conn, query } });
       } else if (kind === 'search_code') {
-        const queryRaw = attrValue(attrs, 'query');
-        const query = queryRaw?.trim() ?? '';
+        const fromAttr = attrValue(attrs, 'query')?.trim() ?? '';
+        const fromBody = body.replace(/^\r?\n/, '').replace(/\r?\n$/, '').trim();
+        const query = fromBody || fromAttr;
         if (!query) {
           parseErrors.push({
             toolName: 'search_code',
-            content: 'Error (search_code): missing query.',
+            content: 'Error (search_code): missing query. Use <search_code>query</search_code>.',
           });
           continue;
         }
@@ -675,7 +676,7 @@ export function parseXmlActions(raw: string, opts?: ParseXmlOptions): ParsedXmlR
   return { thought, actions, stages, done: isCommandTurn ? false : done, parseErrors };
 }
 
-/** `<run_command command="..."/>`, also `>` without `/` and unclosed tags. Parsed by scanner, not the main tag regex. */
+/** `<run_command>command</run_command>`. The old `command="..."` attribute is still accepted. Parsed by scanner, not the main tag regex. */
 function parseRunCommands(
   text: string,
   ordered: { at: number; action: XmlAction }[],
@@ -694,10 +695,10 @@ function parseRunCommands(
       toolName: 'run_command',
       content:
         scan.reason === 'no_command'
-          ? 'Error (run_command): missing command. Use <run_command command="..."/> or a body: <run_command>...</run_command>.'
+          ? 'Error (run_command): missing command. Use <run_command>command</run_command>.'
           : scan.reason === 'both_forms'
             ? 'Error (run_command): use either the command attribute or the tag body, not both.'
-            : 'Error (run_command): tag could not be parsed. Short commands: <run_command command="..."/> on one line. Heredocs: <run_command>\\n...\\n</run_command>.',
+            : 'Error (run_command): tag could not be parsed. Use <run_command>command</run_command>.',
     });
   }
 }

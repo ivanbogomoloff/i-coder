@@ -1,6 +1,6 @@
 import { getWorkspace } from '../fs/store';
 import { tr } from '../i18n';
-import { isDesktop } from '../platform/detect';
+import { isDesktop, terminalEnter } from '../platform/detect';
 import { ui } from '../stores/app';
 import { ensureUserTerminal, writeTerminal } from '../terminal/sessions';
 
@@ -117,6 +117,6 @@ export async function runRootCommand(command: string, title: string): Promise<st
   const { id, created } = await ensureUserTerminal({ cwd: root, title });
   ui.update((u) => ({ ...u, terminalVisible: true }));
   if (created) await new Promise((r) => setTimeout(r, 30));
-  writeTerminal(id, `${command}\n`);
+  writeTerminal(id, `${command}${terminalEnter()}`);
   return null;
 }

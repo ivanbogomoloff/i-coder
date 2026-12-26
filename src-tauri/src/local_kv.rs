@@ -133,6 +133,11 @@ fn kv_clear(conn: &Connection) -> Result<(), String> {
     Ok(())
 }
 
+pub fn read_key(app: &tauri::AppHandle, key: &str) -> Result<Option<String>, String> {
+    let state = app.state::<LocalKvState>();
+    with_conn(&state, |conn| kv_get(conn, key))
+}
+
 #[tauri::command]
 pub fn local_kv_get(
     state: tauri::State<LocalKvState>,

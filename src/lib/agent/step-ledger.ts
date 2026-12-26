@@ -19,9 +19,13 @@ export type StepKind =
 /** Why the run stopped before `<done />`. */
 export type StepStopReason = 'budget' | 'nudge' | 'parse' | 'correction' | 'loop';
 
-/** Second identical tool step warns. The third stops the run. */
+/** Second identical tool step warns. The third asks the model to change approach. */
 export const IDENTICAL_STEP_WARN_AT = 2;
-export const IDENTICAL_STEP_STOP_AT = 3;
+export const IDENTICAL_STEP_BREAK_AT = 3;
+/** Safety stop if the same call still executed this many times. The usual stop is a repeated refuse. */
+export const IDENTICAL_STEP_STOP_AT = 4;
+/** After a refuse, one more identical attempt stops the run. */
+export const LOOP_REFUSE_STOP_AT = 2;
 /** Browser-only steps in a row, with no file or shell action between them. */
 export const MAX_BROWSER_STEPS_WITHOUT_EDIT = 8;
 
@@ -29,6 +33,38 @@ export const LOOP_WARN_RU =
   'Повтор того же вызова с тем же результатом. Не вызывай этот инструмент снова без нового действия: поправь код, открой другую страницу, перейди в терминал или кратко отчитайся пользователю.';
 export const LOOP_WARN_EN =
   'That call returned the same result again. Do not repeat it without a new action: edit the code, open another page, switch to the terminal, or give the user a short report.';
+
+function loopCallLabel(result: { toolName: string; path?: string }): string {
+  const path = result.path?.trim() ?? '';
+  return path ? `${result.toolName} ${path}` : result.toolName;
+}
+
+/** Strong warning after the third identical tool step. The run continues so the model can change approach. */
+export function formatLoopBreakWarning(
+  results: { toolName: string; path?: string }[],
+  ru: boolean,
+): string {
+  const quoted = results.map((result) => `"${loopCallLabel(result)}"`).join(', ');
+  if (ru) {
+    return `[SYSTEM WARNING: LOOP DETECTED] Ты вызвал ${quoted} с теми же аргументами 3 раза подряд и получил одинаковый результат. Повторять это действие бессмысленно. Остановись, проанализируй причину неудачи и выбери принципиально другой инструмент или подход. Если решения нет — вернись к пользователю и опиши проблему.`;
+  }
+  return `[SYSTEM WARNING: LOOP DETECTED] You called ${quoted} with the same arguments 3 times in a row and got the same result. Repeating this action is pointless. Stop, analyze why it failed, and choose a fundamentally different tool or approach. If there is no solution, return to the user and describe the problem.`;
+}
+
+/** Call identity without the result body, so a refuse cannot look like a new step. */
+export function toolCallKey(calls: { toolName: string; path?: string }[]): string {
+  if (!calls.length) return '';
+  return calls.map((call) => `${call.toolName}|${call.path ?? ''}`).join('\n');
+}
+
+/** Tool error returned when the model repeats a call that is already blocked. */
+export function formatLoopRefuse(
+  results: { toolName: string; path?: string }[],
+  ru: boolean,
+): string {
+  const toolName = results[0]?.toolName ?? 'tool';
+  return `Error (${toolName}): ${formatLoopBreakWarning(results, ru)}`;
+}
 
 export type RepetitionState = { fingerprint: string; streak: number };
 
@@ -66,10 +102,15 @@ export function advanceRepetition(
   return { fingerprint, streak: 1 };
 }
 
-export function repetitionAction(streak: number): 'ok' | 'warn' | 'stop' {
+export function repetitionAction(streak: number): 'ok' | 'warn' | 'break' | 'stop' {
   if (streak >= IDENTICAL_STEP_STOP_AT) return 'stop';
+  if (streak >= IDENTICAL_STEP_BREAK_AT) return 'break';
   if (streak >= IDENTICAL_STEP_WARN_AT) return 'warn';
   return 'ok';
+}
+
+export function loopRefuseAction(refuseCount: number): 'refuse' | 'stop' {
+  return refuseCount >= LOOP_REFUSE_STOP_AT ? 'stop' : 'refuse';
 }
 
 export function isBrowserOnlyResults(results: { toolName: string }[]): boolean {

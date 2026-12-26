@@ -55,55 +55,84 @@ function ctxFor(
 const confine = { confineToProject: true };
 
 describe('<run_command> parsing', () => {
-  it('parses a plain command after the thought tag', () => {
+  it('parses a one-line body after the thought tag', () => {
+    const parsed = parseXmlActions('<thought>list</thought>\n<run_command>ls -la</run_command>');
+    expect(parsed.thought).toBe('list');
+    expect(parsed.actions).toEqual([{ type: 'run_command', command: 'ls -la' }]);
+    expect(parsed.parseErrors).toEqual([]);
+  });
+
+  it('keeps quotes, pipes, and a regex inside the tag body', () => {
+    const command = "grep -o '^[A-Za-z_][A-Za-z0-9_]*' .env | grep -i 'JWT' || true";
+    const parsed = parseXmlActions(`<run_command>${command}</run_command>`);
+    expect(parsed.parseErrors).toEqual([]);
+    expect(parsed.actions).toEqual([{ type: 'run_command', command }]);
+  });
+
+  it('keeps a raw redirect inside the tag body', () => {
+    const parsed = parseXmlActions('<run_command>npm test > out.txt 2>&1 "a"</run_command>');
+    expect(parsed.parseErrors).toEqual([]);
+    expect(parsed.actions).toEqual([{ type: 'run_command', command: 'npm test > out.txt 2>&1 "a"' }]);
+  });
+
+  it('still parses the legacy command attribute', () => {
     const parsed = parseXmlActions('<thought>list</thought>\n<run_command command="ls -la"/>');
     expect(parsed.thought).toBe('list');
     expect(parsed.actions).toEqual([{ type: 'run_command', command: 'ls -la' }]);
   });
 
-  it('keeps shell redirects and decodes XML entities', () => {
+  it('keeps shell redirects and decodes XML entities in the legacy attribute', () => {
     const parsed = parseXmlActions(
       '<run_command command="npm test &gt; out.txt 2&gt;&amp;1 &quot;a&quot;"/>',
     );
     expect(parsed.actions).toEqual([{ type: 'run_command', command: 'npm test > out.txt 2>&1 "a"' }]);
   });
 
-  it('parses a tag closed with > and no self-closing slash', () => {
+  it('parses a legacy tag closed with > and no self-closing slash', () => {
     const parsed = parseXmlActions('<run_command command="ls -la"></run_command>');
     expect(parsed.actions).toEqual([{ type: 'run_command', command: 'ls -la' }]);
     expect(parsed.parseErrors).toEqual([]);
   });
 
-  it('parses an unclosed tag with the quoted command only', () => {
+  it('parses an unclosed legacy tag with the quoted command only', () => {
     const parsed = parseXmlActions('<run_command command="ls -la">');
     expect(parsed.actions).toEqual([{ type: 'run_command', command: 'ls -la' }]);
     expect(parsed.parseErrors).toEqual([]);
   });
 
-  it('parses single quotes and a tag split over lines', () => {
+  it('parses single quotes and a legacy tag split over lines', () => {
     const parsed = parseXmlActions("<run_command command='ls src'\n/>");
     expect(parsed.actions).toEqual([{ type: 'run_command', command: 'ls src' }]);
   });
 
-  it('does not swallow <done /> into the command', () => {
+  it('does not swallow <done /> into a legacy command', () => {
     const parsed = parseXmlActions('<run_command command="ls -la"> <done /></run_command>');
     expect(parsed.actions).toEqual([{ type: 'run_command', command: 'ls -la' }]);
   });
 
   it('ignores done in a command turn so the command runs first', () => {
-    const parsed = parseXmlActions('<run_command command="ls"/>\n<done />');
+    const parsed = parseXmlActions('<run_command>ls</run_command>\n<done />');
     expect(parsed.actions).toEqual([{ type: 'run_command', command: 'ls' }]);
     expect(parsed.done).toBe(false);
   });
 
-  it('reports a missing command attribute as a parse error', () => {
+  it('reports a missing command as a parse error', () => {
     const parsed = parseXmlActions('<run_command/>');
     expect(parsed.actions).toEqual([]);
     expect(parsed.parseErrors).toHaveLength(1);
     expect(parsed.parseErrors[0].toolName).toBe('run_command');
+    expect(parsed.parseErrors[0].content).toContain('<run_command>command</run_command>');
   });
 
-  it('reports a broken tag (no closing quote) as a parse error instead of silently dropping it', () => {
+  it('reports an unclosed body as a parse error', () => {
+    const parsed = parseXmlActions('<thought>x</thought>\n<run_command>ls -la');
+    expect(parsed.actions).toEqual([]);
+    expect(parsed.parseErrors).toHaveLength(1);
+    expect(parsed.parseErrors[0].content).toContain('could not be parsed');
+    expect(parsed.parseErrors[0].content).toContain('<run_command>command</run_command>');
+  });
+
+  it('reports a broken legacy tag (no closing quote) as a parse error instead of silently dropping it', () => {
     const parsed = parseXmlActions('<thought>x</thought>\n<run_command command="ls -la');
     expect(parsed.actions).toEqual([]);
     expect(parsed.parseErrors).toHaveLength(1);
@@ -131,21 +160,21 @@ describe('<run_command> parsing', () => {
 describe('truncateAfterRunCommand', () => {
   it('drops invented output and tool_response after the command tag', () => {
     const text =
-      '<thought>list</thought>\n<run_command command="ls"/>\n<tool_response><stdout>fake</stdout></tool_response>\n<done />';
-    expect(truncateAfterRunCommand(text)).toBe('<thought>list</thought>\n<run_command command="ls"/>');
+      '<thought>list</thought>\n<run_command>ls</run_command>\n<tool_response><stdout>fake</stdout></tool_response>\n<done />';
+    expect(truncateAfterRunCommand(text)).toBe('<thought>list</thought>\n<run_command>ls</run_command>');
   });
 
   it('drops every tag that follows an invented tool_response', () => {
     const text =
-      '<thought>list</thought>\n<run_command command="ls"/>\n<tool_response><exit_code>0</exit_code></tool_response>\n<run_command command="pwd"/>\n<done />';
-    expect(truncateAfterRunCommand(text)).toBe('<thought>list</thought>\n<run_command command="ls"/>');
+      '<thought>list</thought>\n<run_command>ls</run_command>\n<tool_response><exit_code>0</exit_code></tool_response>\n<run_command>pwd</run_command>\n<done />';
+    expect(truncateAfterRunCommand(text)).toBe('<thought>list</thought>\n<run_command>ls</run_command>');
     const parsed = parseXmlActions(truncateAfterRunCommand(text));
     expect(parsed.actions.map((action) => action.type)).toEqual(['run_command']);
   });
 
   it('keeps tool_response text that is the body of a file being written', () => {
     const text =
-      '<create_file path="docs.md">\nsee <tool_response>example</tool_response>\n</create_file>\n<run_command command="ls"/>';
+      '<create_file path="docs.md">\nsee <tool_response>example</tool_response>\n</create_file>\n<run_command>ls</run_command>';
     expect(truncateAfterRunCommand(text)).toBe(text);
   });
 
@@ -153,11 +182,14 @@ describe('truncateAfterRunCommand', () => {
     expect(truncateAfterRunCommand('<run_command command="pwd">\nfake output')).toBe(
       '<run_command command="pwd">',
     );
+    expect(truncateAfterRunCommand('<run_command>pwd</run_command>\nfake output')).toBe(
+      '<run_command>pwd</run_command>',
+    );
   });
 
   it('keeps file edits before the run_command and drops what follows it', () => {
     const edit = '<edit_file path="a.ts">\n<<<<<<< SEARCH\nx\n=======\ny\n>>>>>>> REPLACE\n</edit_file>';
-    const cmd = '<run_command command="npm test"/>';
+    const cmd = '<run_command>npm test</run_command>';
     expect(truncateAfterRunCommand(`<thought>fix</thought>\n${edit}\n${cmd}\n<done />`)).toBe(
       `<thought>fix</thought>\n${edit}\n${cmd}`,
     );
@@ -169,13 +201,13 @@ describe('truncateAfterRunCommand', () => {
 
   it('parses run_command in document order with the surrounding tags', () => {
     const parsed = parseXmlActions(
-      '<run_command command="ls"/>\n<create_file path="a.ts">x</create_file>',
+      '<run_command>ls</run_command>\n<create_file path="a.ts">x</create_file>',
     );
     expect(parsed.actions.map((action) => action.type)).toEqual(['run_command', 'create_file']);
   });
 
   it('keeps a later file tag after run_command and drops invented output after the last tag', () => {
-    const cmd = '<run_command command="ls"/>';
+    const cmd = '<run_command>ls</run_command>';
     const created = '<create_file path="a.ts">x</create_file>';
     expect(truncateAfterRunCommand(`${cmd}\n${created}\nfake\n<done />`)).toBe(`${cmd}\n${created}`);
   });
@@ -188,7 +220,7 @@ describe('truncateAfterRunCommand', () => {
   });
 
   it('keeps an unparsed run_command so the parser can report the error', () => {
-    const broken = '<thought>clean env</thought>\n<run_command command="ls -la';
+    const broken = '<thought>clean env</thought>\n<run_command>ls -la';
     expect(truncateAfterRunCommand(broken)).toBe(broken);
     const parsed = parseXmlActions(truncateAfterRunCommand(broken));
     expect(parsed.actions).toEqual([]);

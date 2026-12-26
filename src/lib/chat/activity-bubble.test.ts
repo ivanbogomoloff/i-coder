@@ -115,7 +115,7 @@ describe('commandRejectedBeforeRun', () => {
   it('hides a tag the client could not parse', () => {
     expect(
       commandRejectedBeforeRun(
-        'Error (run_command): tag could not be parsed. Short commands: <run_command command="..."/> on one line.',
+        'Error (run_command): tag could not be parsed. Use <run_command>command</run_command>.',
       ),
     ).toBe(true);
   });
@@ -254,8 +254,10 @@ describe('otherActionText', () => {
     const text = otherActionText(
       action({
         name: 'search_code',
-        path: 'agent',
-        attrs: 'query="agent" path_filter="src"',
+        path: 'src',
+        attrs: 'path_filter="src"',
+        body: 'agent',
+        selfClosing: false,
       }),
       {
         id: 't1',
@@ -267,6 +269,17 @@ describe('otherActionText', () => {
     expect(text).toContain('agent');
     expect(text).toContain('src/a.ts:1: agent');
     expect(text).not.toContain('<search_code');
+  });
+
+  it('still reads a legacy search_code query attribute', () => {
+    const text = otherActionText(
+      action({
+        name: 'search_code',
+        path: 'agent',
+        attrs: 'query="agent" path_filter="src"',
+      }),
+    );
+    expect(text).toContain('agent');
   });
 
   it('keeps the fetched page body and does not repeat the URL', () => {

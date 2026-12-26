@@ -158,6 +158,13 @@ export type OpenChatRequest = {
 };
 export const openChatRequest = writable<OpenChatRequest | null>(null);
 
+/** Send text in an existing session (handled by ChatPanel). */
+export const pendingChatSend = writable<{ sessionId: string; text: string } | null>(null);
+
+export function requestChatSend(sessionId: string, text: string): void {
+  pendingChatSend.set({ sessionId, text });
+}
+
 /** Queue a new chat tab with optional title and composer text (handled by ChatPanel). */
 export function requestOpenChat(
   prompt: unknown,

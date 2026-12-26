@@ -25,12 +25,13 @@ const DSML_ACTIONS = new Set([
 ]);
 
 /** Tags whose payload is the element body, not an attribute. */
-const DSML_BODY_TAGS = new Set(['create_file', 'edit_file', 'db', 'use_mcp_tool']);
+const DSML_BODY_TAGS = new Set(['create_file', 'edit_file', 'db', 'search_code', 'use_mcp_tool']);
 
 const DSML_BODY_PARAM: Record<string, string[]> = {
   create_file: ['content', 'body', 'text'],
   edit_file: ['content', 'body', 'patch', 'diff'],
   db: ['query', 'sql', 'body'],
+  search_code: ['query', 'body', 'text'],
   use_mcp_tool: ['arguments', 'args'],
 };
 

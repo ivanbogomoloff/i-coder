@@ -1,4 +1,4 @@
-/** Decodes the five XML entities used inside `command="..."` values. `&amp;` is decoded last. */
+/** Decodes the five XML entities used in a command body or in a legacy `command="..."` value. `&amp;` is decoded last. */
 export function decodeXmlEntities(value: string): string {
   return value
     .replace(/&lt;/g, '<')
@@ -9,10 +9,10 @@ export function decodeXmlEntities(value: string): string {
 }
 
 /**
- * `<run_command command="..."/>` or a body form for heredocs / multi-line scripts:
- * `<run_command>\n...\n</run_command>`.
+ * Canonical form: `<run_command>command</run_command>`, including a one-line body.
+ * The old attribute form `<run_command command="..."/>` is still accepted.
  * Parsed separately from the main tag regex because shell commands contain `>` (redirects),
- * which would end a normal tag early. Inside the attribute, write `&quot;` for a double quote.
+ * which would end a normal tag early.
  */
 export type RunCommandScan =
   | { ok: true; command: string; end: number }
@@ -26,8 +26,9 @@ const RUN_COMMAND_CLOSE_RE = /<\/run_command\s*>/i;
 
 /**
  * Reads one `<run_command>` starting at `start`.
- * - Attribute form stays on one line: `command="..."` must not contain a newline.
- * - Body form may span lines until `</run_command>`. Attribute and non-empty body together are rejected.
+ * - Body form is the protocol: command text until `</run_command>`, one line or many.
+ * - Attribute form is compatibility: `command="..."` stays on one line.
+ * - Attribute and non-empty body together are rejected.
  */
 export function scanRunCommand(text: string, start: number): RunCommandScan {
   if (!text.slice(start, start + RUN_COMMAND_NAME.length).toLowerCase().startsWith(RUN_COMMAND_NAME)) {

@@ -55,7 +55,10 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6.5"
-objc2-web-kit = { version = "0.3.2", default-features = false, features = ["WKWebViewConfiguration"] }
+objc2-web-kit = { version = "0.3.2", default-features = false, features = ["WKWebViewConfiguration", "WKWebView", "WKSnapshotConfiguration", "block2", "objc2-app-kit"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSImage", "NSImageRep", "NSBitmapImageRep"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSData", "NSDictionary", "NSError", "NSGeometry", "NSString", "NSArray", "NSObject"] }
+block2 = "0.6"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = [

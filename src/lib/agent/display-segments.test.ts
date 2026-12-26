@@ -11,20 +11,26 @@ const commandAction = (command: string) => ({
   kind: 'action',
   name: 'run_command',
   path: command,
-  attrs: `command="${command}"`,
-  body: '',
-  selfClosing: true,
+  attrs: '',
+  body: command,
+  selfClosing: false,
 });
 
 describe('parseDisplaySegments: run_command', () => {
-  it('shows a self-closing run_command as an action, not as text', () => {
+  it('shows a body run_command as an action, not as text', () => {
+    const segs = parseDisplaySegments('<thought>list</thought>\n<run_command>date</run_command>');
+    expect(segs.some((s) => s.kind === 'text')).toBe(false);
+    expect(segs).toContainEqual(commandAction('date'));
+  });
+
+  it('still shows a legacy attribute run_command as an action', () => {
     const segs = parseDisplaySegments('<thought>list</thought>\n<run_command command="date" />');
     expect(segs.some((s) => s.kind === 'text')).toBe(false);
     expect(segs).toContainEqual(commandAction('date'));
   });
 
   it('keeps text before the command and drops the raw tag from it', () => {
-    const segs = parseDisplaySegments('Сейчас проверю дату.\n<run_command command="date"/>');
+    const segs = parseDisplaySegments('Сейчас проверю дату.\n<run_command>date</run_command>');
     expect(segs).toEqual([{ kind: 'text', body: 'Сейчас проверю дату.\n' }, commandAction('date')]);
   });
 
@@ -43,21 +49,12 @@ describe('parseDisplaySegments: run_command', () => {
   });
 
   it('keeps shell redirects inside the command (the > must not end the tag)', () => {
-    const segs = parseDisplaySegments('<run_command command="npm test > out.txt 2&gt;&amp;1"/>');
-    expect(segs).toEqual([
-      {
-        kind: 'action',
-        name: 'run_command',
-        path: 'npm test > out.txt 2>&1',
-        attrs: 'command="npm test &gt; out.txt 2&gt;&amp;1"',
-        body: '',
-        selfClosing: true,
-      },
-    ]);
+    const segs = parseDisplaySegments('<run_command>npm test > out.txt 2>&1</run_command>');
+    expect(segs).toEqual([commandAction('npm test > out.txt 2>&1')]);
   });
 
   it('hides a streaming, not yet closed tag', () => {
-    const segs = parseDisplaySegments('Готово\n<run_command command="da');
+    const segs = parseDisplaySegments('Готово\n<run_command>da');
     const text = segs.map((s) => (s.kind === 'text' ? s.body : '')).join('');
     expect(text).toContain('Готово');
     expect(JSON.stringify(segs)).not.toContain('run_command');
@@ -82,6 +79,29 @@ describe('searchQueryLabel', () => {
       query: 'skill',
       title: 'skill · docs',
     });
+  });
+
+  it('reads the query from the tag body', () => {
+    expect(searchQueryLabel('path_filter="docs"', 'skill')).toEqual({
+      query: 'skill',
+      title: 'skill · docs',
+    });
+  });
+});
+
+describe('parseDisplaySegments: search_code', () => {
+  it('shows a body search_code as an action, not as text', () => {
+    const segs = parseDisplaySegments('<search_code path_filter="src/">useAuth</search_code>');
+    expect(segs).toEqual([
+      {
+        kind: 'action',
+        name: 'search_code',
+        path: 'src/',
+        attrs: 'path_filter="src/"',
+        body: 'useAuth',
+        selfClosing: false,
+      },
+    ]);
   });
 });
 

@@ -30,9 +30,13 @@ async function boot() {
     }
   }
   const { default: App } = await import('./App.svelte')
-  return mount(App, {
+  const mounted = mount(App, {
     target: document.getElementById('app')!,
   })
+  if (isDesktop()) {
+    void import('./lib/ide-mcp/bridge').then((m) => m.initIdeMcp())
+  }
+  return mounted
 }
 
 const app = boot()

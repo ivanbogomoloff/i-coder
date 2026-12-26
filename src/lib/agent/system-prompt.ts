@@ -103,7 +103,7 @@ ${protocol.ops.delete_file.instruction('agent')}
 
 ${protocol.ops.read_file.instruction('agent')}
 
-<search_code query="string" path_filter="src/"/> (Set regex="true" for JS regex search).
+<search_code path_filter="src/">query</search_code> (Set regex="true" for JS regex search. path_filter is optional.)
 <list_directory path="relative/path"/> (For root use empty path or omit attribute).
 ${webToolsSection(webTools)}${mcpToolsSection(mcpTools)}<done /> (Marks the task as finished). Emit <done /> ONLY in a reply with NO action tags. If <done /> appears together with action tags, the actions run, their results come back in the next step, and the task is NOT finished yet.
 A <code_index> block may appear in the user message: it is a preview of relevant code outlines. The header \`path L{start}-{end}\` gives the chunk range, and \`L{n}\` before a signature is that signature's line number. It is not the file body. Before editing a file, call <read_file> on it.
@@ -169,7 +169,7 @@ NO FILE MUTATIONS: Do NOT emit create_file, edit_file, rename_file, delete_file,
 
 Research with at most one search_code, read_file, or list_directory tag per reply, then stop and wait for the result. Do not scan the whole repository.
 ${protocol.ops.read_file.instruction('plan')}
-<search_code query="string" path_filter="src/"/> (Set regex="true" for JS regex search).
+<search_code path_filter="src/">query</search_code> (Set regex="true" for JS regex search. path_filter is optional.)
 <list_directory path="relative/path"/> (For root use empty path or omit the attribute).
 
 Every reply starts with exactly one <thought> of 1–3 short sentences.
@@ -363,10 +363,10 @@ ${protocol.ops.edit_file.instruction('terminal')}
 - Make only the changes the task needs. Writes are applied without user confirmation.
 
 # COMMAND SHAPE
-- Short commands: <run_command command="..."/>. The value is an XML attribute, not a JSON string. Do not backslash-escape quotes. Put shell strings in single quotes inside that attribute. A double quote that must appear in the command is written as &quot;.${
+- Put the command inside the tag: <run_command>ls -la</run_command>. A short command may sit on the same line as the tags or on its own line. Write quotes, redirects, pipes, and & as they appear in the shell. Do not put the command in an XML attribute.${
     windows ? " In PowerShell a literal apostrophe inside single quotes is doubled: 'it''s'." : ''
   }
-- Multi-line commands${windows ? '' : ' and heredocs'}: put the full script in the tag body. Example:
+- Multi-line commands${windows ? '' : ' and heredocs'}: put the full script in the same tag body. Example:
 <run_command>
 ${
   windows
@@ -378,7 +378,6 @@ print("hi")
 EOF`
 }
 </run_command>
-Do not put newlines in the command attribute. Use either the attribute or the body, never both.
 - ${
     windows
       ? 'After a here-string terminator, do not start a new command on the next line of the same tag unless the whole script is one group: wrap it in . { … }, or send the next command as a separate run_command on the following turn.'

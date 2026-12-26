@@ -1041,6 +1041,8 @@ printf '\033]633;IC:%s:D:1:0:%s\007' $ICODER_NONCE $PWD
 fn prepare_powershell(dir: &Path) -> Result<(), String> {
     // Профиль пользователя агент не читает: хуки и UTF-8 ставим сами.
     // Маркер C печатает обёртка PSConsoleHostReadLine, маркер D — prompt.
+    // PSReadLine в Windows PowerShell 5.1 грузится уже после -Command и может
+    // перезаписать PSConsoleHostReadLine, поэтому хук ставится снова из prompt.
     let init = r#"
 $utf8 = New-Object System.Text.UTF8Encoding $false
 try {
@@ -1054,13 +1056,10 @@ $global:ICODER_SEQ = 1
 function global:__IcEmit([string]$Body) {
   [Console]::Out.Write(([char]27).ToString() + ']633;IC:' + $Body + ([char]7).ToString())
 }
-$script:__IcOrigReadLine = $null
-if (Test-Path Function:\PSConsoleHostReadLine) {
-  $script:__IcOrigReadLine = ${function:PSConsoleHostReadLine}
-}
-function global:PSConsoleHostReadLine {
-  if ($script:__IcOrigReadLine) {
-    $line = & $script:__IcOrigReadLine
+$global:__IcOrigReadLine = $null
+function global:__IcReadLineHook {
+  if ($global:__IcOrigReadLine) {
+    $line = & $global:__IcOrigReadLine
   } else {
     $line = [Console]::In.ReadLine()
   }
@@ -1069,7 +1068,22 @@ function global:PSConsoleHostReadLine {
   }
   return $line
 }
+function global:__IcEnsureReadLineHook {
+  $current = $null
+  if (Test-Path Function:\PSConsoleHostReadLine) {
+    $current = ${function:PSConsoleHostReadLine}
+  }
+  if ($null -ne $current -and $current.ToString() -like '*__IcEmit*') {
+    return
+  }
+  if ($null -ne $current) {
+    $global:__IcOrigReadLine = $current
+  }
+  Set-Item -Path Function:\global:PSConsoleHostReadLine -Value ${function:__IcReadLineHook}
+}
 function global:prompt {
+  __IcEnsureReadLineHook
+  try { Set-PSReadLineOption -HistorySaveStyle SaveNothing } catch {}
   $ok = $?
   $native = $LASTEXITCODE
   $ec = 0
@@ -1081,6 +1095,7 @@ function global:prompt {
   __IcEmit ($env:ICODER_NONCE + ':D:' + $global:ICODER_SEQ + ':' + $ec + ':' + $cwd)
   return "PS $cwd> "
 }
+__IcEnsureReadLineHook
 __IcEmit ($env:ICODER_NONCE + ':D:1:0:' + (Get-Location).Path)
 "#;
     write_private(&dir.join("init.ps1"), init)?;
@@ -1104,15 +1119,36 @@ fn wrap_multiline_command(command: &str, fish: bool, powershell: bool) -> String
     }
 }
 
+/// Enter для PTY: PowerShell принимает строку по CR, Unix-оболочка — по LF.
+fn pty_enter(powershell: bool) -> &'static str {
+    if powershell {
+        "\r"
+    } else {
+        "\n"
+    }
+}
+
+/// Текст команды для записи в PTY. У PowerShell внутренние LF становятся CR,
+/// иначе PSReadLine оставляет незакрытый блок на приглашении `>>`.
+fn pty_command_text(command: &str, powershell: bool) -> String {
+    let command = command.trim_end_matches(['\r', '\n']);
+    if powershell {
+        command.replace("\r\n", "\n").replace('\n', "\r")
+    } else {
+        command.to_string()
+    }
+}
+
 /// Хук уже стоит: в PTY уходит только команда. Иначе маркер D печатает следующая строка, без префикса в самой команде.
 fn command_line(command: &str, nonce: &str, seq: u64, hook: bool, powershell: bool) -> String {
-    let command = command.trim_end_matches(['\r', '\n']);
+    let command = pty_command_text(command, powershell);
+    let enter = pty_enter(powershell);
     if hook {
-        return format!("{command}\n");
+        return format!("{command}{enter}");
     }
     if powershell {
         return format!(
-            "{command}\n$__ic_ok=$?; $__ic_n=$LASTEXITCODE; $__ic_ec= if ($null -ne $__ic_n) {{ [int]$__ic_n }} elseif ($__ic_ok) {{ 0 }} else {{ 1 }}; [Console]::Out.Write(([char]27).ToString() + ']633;IC:{nonce}:D:{seq}:' + $__ic_ec + ':' + (Get-Location).Path + ([char]7).ToString())\n"
+            "{command}{enter}$__ic_ok=$?; $__ic_n=$LASTEXITCODE; $__ic_ec= if ($null -ne $__ic_n) {{ [int]$__ic_n }} elseif ($__ic_ok) {{ 0 }} else {{ 1 }}; [Console]::Out.Write(([char]27).ToString() + ']633;IC:{nonce}:D:{seq}:' + $__ic_ec + ':' + (Get-Location).Path + ([char]7).ToString()){enter}"
         );
     }
     format!("{command}\nprintf '\\033]633;IC:{nonce}:D:{seq}:%d:%s\\007' \"$?\" \"$PWD\"\n")
@@ -1887,12 +1923,24 @@ fn completed_marker(
 /// D новее last_seq без предшествующего C: history expansion, parse error и похожий отказ до preexec.
 fn rejected_line_marker(session: &Session, buf: &[u8]) -> Option<DoneMarker> {
     let text = String::from_utf8_lossy(buf);
+    if session.powershell_shell.load(Ordering::Acquire) && powershell_input_continues(&text) {
+        return None;
+    }
     let min_seq = session.last_seq.load(Ordering::Acquire);
     let marker = find_done_marker(&text, &session.marker_nonce, min_seq, false)?;
     if find_command_start(&text, &session.marker_nonce, marker.start).is_some() {
         return None;
     }
     Some(marker)
+}
+
+/// PowerShell ждёт продолжение ввода: последняя непустая строка — приглашение `>>`.
+fn powershell_input_continues(text: &str) -> bool {
+    let plain = apply_carriage_returns(&strip_ansi(text));
+    plain.lines().rev().find(|line| !line.trim().is_empty()).is_some_and(|line| {
+        let trimmed = line.trim_start();
+        trimmed == ">>" || trimmed.starts_with(">> ")
+    })
 }
 
 fn finish_wait(
@@ -2203,6 +2251,10 @@ fn is_prompt_artifact(line: &[char]) -> bool {
     if trimmed.is_empty() {
         return true;
     }
+    // `>>` — приглашение продолжения PowerShell, не пустой prompt. Иначе зависший ввод пропадает из вывода.
+    if trimmed == ">>" {
+        return false;
+    }
     trimmed.chars().count() <= 2 && trimmed.chars().all(|c| matches!(c, '%' | '#' | '$' | '>' | '~'))
 }
 
@@ -2413,6 +2465,18 @@ mod tests {
         assert!(!truncated);
         let (kept, _) = finish_output("zsh: command not found: ls\n", Some("ls"));
         assert_eq!(kept, "zsh: command not found: ls");
+        let (continued, _) = finish_output(">>\n", None);
+        assert_eq!(continued, ">>");
+        let (continued_cmd, _) = finish_output(">> php -v\n", None);
+        assert_eq!(continued_cmd, ">> php -v");
+    }
+
+    #[test]
+    fn powershell_continuation_prompt_blocks_done_without_c() {
+        assert!(super::powershell_input_continues("PS C:\\www> php -v\r\n>> "));
+        assert!(super::powershell_input_continues(">> php -v; git --version"));
+        assert!(!super::powershell_input_continues("PS C:\\www\\laravel-demo> "));
+        assert!(!super::powershell_input_continues("git version 2.47.0\n"));
     }
 
     #[test]
@@ -2738,7 +2802,8 @@ mod tests {
         assert!(line.contains("633;IC:abc:D:4:%d:%s"));
         assert!(!line.contains("ICODER_TOKEN"));
         let ps = super::command_line("Write-Output hi", "abc", 4, false, true);
-        assert!(ps.starts_with("Write-Output hi\n"));
+        assert!(ps.starts_with("Write-Output hi\r"));
+        assert!(!ps.contains('\n'));
         assert!(ps.contains("633;IC:abc:D:4:"));
         assert!(ps.contains("Get-Location"));
         assert!(!ps.contains("printf "));
@@ -2773,6 +2838,11 @@ mod tests {
     fn hook_command_is_the_command_itself() {
         let line = super::command_line("echo hi # comment", "abc", 1, true, false);
         assert_eq!(line, "echo hi # comment\n");
+        let ps = super::command_line("Write-Output hi", "abc", 1, true, true);
+        assert_eq!(ps, "Write-Output hi\r");
+        let wrapped = super::wrap_multiline_command("Write-Output a\nWrite-Output b", false, true);
+        let multi = super::command_line(&wrapped, "abc", 1, true, true);
+        assert_eq!(multi, ". {\rWrite-Output a\rWrite-Output b\r}\r");
     }
 
     #[test]

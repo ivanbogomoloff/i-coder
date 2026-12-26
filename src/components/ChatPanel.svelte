@@ -39,6 +39,7 @@
     createChatSession,
     openArchivedChatSession,
     openChatRequest,
+    pendingChatSend,
     readSessionRequest,
     readSessionTokenUsage,
     rememberSessionDraft,
@@ -1171,6 +1172,15 @@
     window.getSelection()?.removeAllRanges();
     for (const mention of mentions) chatInput?.insertMention(mention);
     chatInput?.focus();
+  });
+
+  $effect(() => {
+    const req = $pendingChatSend;
+    if (!req) return;
+    pendingChatSend.set(null);
+    if (req.sessionId) switchChatSession(req.sessionId);
+    ui.update((u) => (u.rightVisible ? u : { ...u, rightVisible: true }));
+    void tick().then(() => deliverPrompt(req.text));
   });
 
   function selectSession(id: string) {

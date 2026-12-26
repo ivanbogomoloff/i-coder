@@ -89,6 +89,12 @@
   import { MAX_CHAT_HISTORY_LIMIT, normalizeChatHistoryLimit } from '../lib/stores/persist';
   import { ignoreSelectTypeaheadWhenClosed } from '../lib/ui/select-keys';
   import { t, tr, type AppLocale } from '../lib/i18n';
+  import {
+    loadIdeMcpSettings,
+    mcpJsonSnippet,
+    saveIdeMcpSettings,
+    type IdeMcpStatus,
+  } from '../lib/ide-mcp/settings';
   import './settings/providers/provider-form.css';
 
   type AppearanceSection = 'ide' | 'editor' | 'left' | 'right';
@@ -221,6 +227,59 @@
   let importInput: HTMLInputElement | undefined = $state();
   let transferStatus = $state('');
   let switchingProfile = $state(false);
+  let mcpStatus = $state<IdeMcpStatus | null>(null);
+  let mcpPort = $state(loadIdeMcpSettings().port);
+  let mcpBusy = $state(false);
+  let mcpError = $state('');
+  let mcpCopied = $state(false);
+
+  async function refreshMcpStatus() {
+    if (!isDesktop()) return;
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      mcpStatus = await invoke<IdeMcpStatus>('ide_mcp_status');
+      if (mcpStatus) mcpPort = mcpStatus.port;
+    } catch (error) {
+      mcpError = error instanceof Error ? error.message : String(error);
+    }
+  }
+
+  async function setMcpEnabled(enabled: boolean) {
+    if (!isDesktop() || mcpBusy) return;
+    mcpBusy = true;
+    mcpError = '';
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      const next = await invoke<IdeMcpStatus>('ide_mcp_set_enabled', {
+        enabled,
+        port: mcpPort,
+      });
+      mcpStatus = next;
+      saveIdeMcpSettings({ enabled, port: next.port, token: next.token });
+    } catch (error) {
+      mcpError = error instanceof Error ? error.message : tr('settings.ideMcp.error');
+      await refreshMcpStatus();
+    } finally {
+      mcpBusy = false;
+    }
+  }
+
+  async function copyMcpJson() {
+    if (!mcpStatus?.url || !mcpStatus.token) return;
+    try {
+      await navigator.clipboard.writeText(mcpJsonSnippet(mcpStatus.url, mcpStatus.token));
+      mcpCopied = true;
+      window.setTimeout(() => {
+        mcpCopied = false;
+      }, 1500);
+    } catch (error) {
+      mcpError = error instanceof Error ? error.message : String(error);
+    }
+  }
+
+  $effect(() => {
+    void refreshMcpStatus();
+  });
 
   /** Logs out the current user so another account can sign in in this browser. */
   async function onSwitchProfile() {
@@ -1054,8 +1113,8 @@
   <div use:melt={$tabsContent('other')}>
     <div class="field">
       <div class="other-actions">
-        <button class="btn" type="button" onclick={openImportPicker}>{$t('settings.models.importSettings')}</button>
-        <button class="btn" type="button" onclick={downloadModelsSettings}>{$t('settings.models.exportSettings')}</button>
+        <button class="btn btn-sm" type="button" onclick={openImportPicker}>{$t('settings.models.importSettings')}</button>
+        <button class="btn btn-sm" type="button" onclick={downloadModelsSettings}>{$t('settings.models.exportSettings')}</button>
       </div>
       {#if transferStatus}
         <p class="status transfer-status">{transferStatus}</p>
@@ -1072,7 +1131,7 @@
       <div class="field">
         <div class="other-actions">
           <button
-            class="btn btn-ghost"
+            class="btn btn-ghost btn-sm"
             type="button"
             disabled={switchingProfile}
             onclick={() => void onSwitchProfile()}
@@ -1081,6 +1140,48 @@
           </button>
         </div>
         <p class="hint">{$t('settings.models.switchProfile.hint')}</p>
+      </div>
+    {/if}
+    {#if isDesktop()}
+      <div class="field mcp-settings">
+        <h3 class="appearance-title">{$t('settings.ideMcp.title')}</h3>
+        <label class="check-row">
+          <input
+            type="checkbox"
+            checked={mcpStatus?.enabled === true}
+            disabled={mcpBusy}
+            onchange={(e) => void setMcpEnabled((e.currentTarget as HTMLInputElement).checked)}
+          />
+          <span>
+            <span class="check-label">{$t('settings.ideMcp.enable')}</span>
+            <span class="hint">{$t('settings.ideMcp.hint')}</span>
+            {#if mcpStatus?.envForced}
+              <span class="hint">{$t('settings.ideMcp.env')}</span>
+            {/if}
+          </span>
+        </label>
+        <label class="mcp-port">
+          <span>{$t('settings.ideMcp.port')}</span>
+          <input
+            type="number"
+            min="1"
+            max="65535"
+            bind:value={mcpPort}
+            disabled={mcpBusy || mcpStatus?.enabled === true}
+          />
+        </label>
+        {#if mcpStatus?.enabled}
+          <p class="hint">{$t('settings.ideMcp.url')}: {mcpStatus.url}</p>
+          <p class="hint">{$t('settings.ideMcp.token')}: {mcpStatus.token}</p>
+          <div class="other-actions">
+            <button class="btn btn-sm" type="button" onclick={() => void copyMcpJson()}>
+              {mcpCopied ? $t('settings.ideMcp.copied') : $t('settings.ideMcp.copy')}
+            </button>
+          </div>
+        {/if}
+        {#if mcpError}
+          <p class="status transfer-status">{mcpError}</p>
+        {/if}
       </div>
     {/if}
   </div>
@@ -1235,6 +1336,22 @@
     display: flex;
     flex-wrap: wrap;
     gap: 0.5rem;
+  }
+
+  .mcp-settings {
+    margin-top: 1.25rem;
+  }
+
+  .mcp-port {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-top: 0.75rem;
+    font-size: 0.85rem;
+  }
+
+  .mcp-port input {
+    width: 7rem;
   }
 
   .code-tab {

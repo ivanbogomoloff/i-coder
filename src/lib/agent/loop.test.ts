@@ -37,8 +37,11 @@ import type { ChatMessage, LlmCallUsage, LlmModel } from '../types';
 import { COMPACTION_INSTRUCTION_MARKER } from './context-budget';
 import {
   advanceRepetition,
+  formatLoopBreakWarning,
+  formatLoopRefuse,
   LOOP_WARN_EN,
   repetitionAction,
+  toolCallKey,
   toolStepFingerprint,
 } from './step-ledger';
 import { createProxyModel } from '../llm/provider';
@@ -451,7 +454,7 @@ describe('historyToModelMessages', () => {
 });
 
 describe('identical tool steps', () => {
-  it('warns on the second identical result and stops on the third', () => {
+  it('warns on the second identical result, asks to break on the third, and stops on the fourth', () => {
     const snap = [
       {
         toolName: 'browser_snapshot',
@@ -463,14 +466,22 @@ describe('identical tool steps', () => {
     const first = advanceRepetition(null, key);
     const second = advanceRepetition(first, key);
     const third = advanceRepetition(second, key);
+    const fourth = advanceRepetition(third, key);
     expect(repetitionAction(first?.streak ?? 0)).toBe('ok');
     expect(repetitionAction(second?.streak ?? 0)).toBe('warn');
-    expect(repetitionAction(third?.streak ?? 0)).toBe('stop');
-    expect(advanceRepetition(third, '')).toBeNull();
+    expect(repetitionAction(third?.streak ?? 0)).toBe('break');
+    expect(repetitionAction(fourth?.streak ?? 0)).toBe('stop');
+    expect(advanceRepetition(fourth, '')).toBeNull();
     expect(
-      advanceRepetition(third, toolStepFingerprint([{ toolName: 'read_file', path: 'a.ts', content: 'other' }]))
+      advanceRepetition(fourth, toolStepFingerprint([{ toolName: 'read_file', path: 'a.ts', content: 'other' }]))
         ?.streak,
     ).toBe(1);
+    expect(toolCallKey([{ toolName: 'read_file', path: 'a.js' }])).toBe(
+      toolCallKey([{ toolName: 'read_file', path: 'a.js' }]),
+    );
+    expect(toolCallKey([{ toolName: 'read_file', path: 'a.js' }])).not.toBe(
+      toolCallKey([{ toolName: 'read_file', path: 'b.js' }]),
+    );
   });
 });
 
@@ -608,8 +619,8 @@ describe('write-only finish nudge', () => {
   it('drops an invented tool_response before the reply is stored or parsed', async () => {
     mockStreamText.mockReturnValueOnce({
       textStream: asyncChunks([
-        '<thought>Проверяю.</thought>\n<run_command command="ls"/>\n',
-        '<tool_response><exit_code>0</exit_code></tool_response>\n<run_command command="pwd"/>',
+        '<thought>Проверяю.</thought>\n<run_command>ls</run_command>\n',
+        '<tool_response><exit_code>0</exit_code></tool_response>\n<run_command>pwd</run_command>',
       ]),
       response: Promise.resolve(null),
       finishReason: Promise.resolve('stop'),
@@ -623,7 +634,7 @@ describe('write-only finish nudge', () => {
     await runAgent('проверь каталог', { onError: vi.fn(), onStreaming: vi.fn() });
 
     const stored = get(messages).filter((m) => m.role === 'assistant');
-    expect(stored[0]?.content).toContain('<run_command command="ls"/>');
+    expect(stored[0]?.content).toContain('<run_command>ls</run_command>');
     expect(stored[0]?.content).not.toContain('<tool_response>');
     expect(stored[0]?.content).not.toContain('pwd');
     const tools = get(messages).filter((m) => m.role === 'tool' && m.toolName === 'run_command');
@@ -757,19 +768,53 @@ describe('agent run with done and code index preview', () => {
     expect(ui[1]?.final).toBe(true);
   });
 
-  it('warns on the second identical read and stops the run on the third', async () => {
+  it('warns on the second identical read, refuses the fourth, and stops if the model repeats', async () => {
     disk.files.set('a.js', 'const a = 1;\n');
     const read = '<thought>Снова.</thought>\n<read_file path="a.js"/>';
     mockStreamText.mockImplementation(() => reply(read));
 
     await runAgent('что в a.js', hooks());
 
-    expect(mockStreamText).toHaveBeenCalledTimes(3);
+    expect(mockStreamText).toHaveBeenCalledTimes(5);
     const third = mockStreamText.mock.calls[2][0].messages as { role: string; content: string }[];
     const warned = [...third].reverse().find((m) => m.role === 'user');
     expect(warned?.content).toContain(LOOP_WARN_EN);
+    const fourth = mockStreamText.mock.calls[3][0].messages as { role: string; content: string }[];
+    const broken = [...fourth].reverse().find((m) => m.role === 'user');
+    expect(broken?.content).toContain(
+      formatLoopBreakWarning([{ toolName: 'read_file', path: 'a.js' }], false),
+    );
+    const fifth = mockStreamText.mock.calls[4][0].messages as { role: string; content: string }[];
+    const refused = [...fifth].reverse().find((m) => m.role === 'user');
+    expect(refused?.content).toContain(
+      formatLoopRefuse([{ toolName: 'read_file', path: 'a.js' }], false),
+    );
+    const tools = get(messages).filter((m) => m.role === 'tool' && m.toolName === 'read_file');
+    expect(tools.filter((m) => !m.content.startsWith('Error'))).toHaveLength(3);
+    expect(tools.filter((m) => m.content.startsWith('Error'))).toHaveLength(2);
     const errors = get(messages).filter((m) => m.role === 'error');
-    expect(errors.at(-1)?.content).toContain('actions looped (3 of 3)');
+    expect(errors.at(-1)?.content).toContain('actions looped (2 of 2)');
+  });
+
+  it('executes a different call after the loop warning instead of stopping', async () => {
+    disk.files.set('a.js', 'const a = 1;\n');
+    disk.files.set('b.js', 'const b = 2;\n');
+    const readA = '<thought>Снова.</thought>\n<read_file path="a.js"/>';
+    mockStreamText
+      .mockReturnValueOnce(reply(readA))
+      .mockReturnValueOnce(reply(readA))
+      .mockReturnValueOnce(reply(readA))
+      .mockReturnValueOnce(reply('<thought>Другой файл.</thought>\n<read_file path="b.js"/>'))
+      .mockReturnValueOnce(reply('<thought>Готово.</thought>\nПрочитал b.js.\n<done />'));
+
+    await runAgent('что в файлах', hooks());
+
+    expect(mockStreamText).toHaveBeenCalledTimes(5);
+    const tools = get(messages).filter((m) => m.role === 'tool' && m.toolName === 'read_file');
+    expect(tools.map((m) => m.toolPath)).toEqual(['a.js', 'a.js', 'a.js', 'b.js']);
+    expect(tools.every((m) => !m.content.startsWith('Error'))).toBe(true);
+    expect(get(messages).some((m) => m.role === 'error' && m.stepLimit)).toBe(false);
+    expect(get(messages).some((m) => m.role === 'assistant' && m.final)).toBe(true);
   });
 
   it('sends the code index only in the current request, not in session content or the next turn', async () => {
@@ -2277,7 +2322,7 @@ describe('self-correction limit', () => {
     mockStreamText.mockImplementation(() => {
       n += 1;
       return {
-        textStream: asyncChunks([`<thought>Запускаю.</thought>\n<run_command command="ls ${n}"/>`]),
+        textStream: asyncChunks([`<thought>Запускаю.</thought>\n<run_command>ls ${n}</run_command>`]),
         response: Promise.resolve(null),
         finishReason: Promise.resolve('stop'),
       };
@@ -2929,7 +2974,12 @@ describe('running agent command wait', () => {
 
     await runAgent('install laravel', hooks);
 
-    expect(mockStreamText.mock.calls.length).toBe(3);
+    expect(mockStreamText.mock.calls.length).toBe(5);
+    expect(pendingAgent.polls).toBe(3);
+    const refused = get(messages).filter(
+      (msg) => msg.role === 'tool' && msg.toolName === 'poll_command' && msg.content.startsWith('Error'),
+    );
+    expect(refused.length).toBeGreaterThan(0);
     const stop = get(messages).find((msg) => msg.role === 'error' && msg.stepLimit);
     expect(stop?.content).toContain('looped');
   });
@@ -2951,7 +3001,8 @@ describe('running agent command wait', () => {
 
     await runAgent('install laravel', hooks);
 
-    expect(mockStreamText).toHaveBeenCalledTimes(5);
+    expect(mockStreamText).toHaveBeenCalledTimes(9);
+    expect(pendingAgent.polls).toBe(3);
     const stop = get(messages).find((msg) => msg.role === 'error' && msg.stepLimit);
     expect(stop?.content).toContain('looped');
     expect(get(messages).filter((msg) => msg.role === 'assistant' && msg.final)).toHaveLength(0);

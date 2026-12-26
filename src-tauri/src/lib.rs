@@ -7,6 +7,7 @@ mod fetch_page_text;
 mod git;
 mod host_env;
 mod http;
+mod ide_mcp;
 mod local_kv;
 mod lsp;
 mod mcp;
@@ -305,6 +306,7 @@ pub fn run() {
         .manage(local_kv::LocalKvState::new())
         .manage(lsp::LspState::default())
         .manage(mcp::McpState::default())
+        .manage(ide_mcp::IdeMcpState::new())
         .manage(terminal::TerminalState::default())
         .manage(db::DbState::new())
         .setup(|app| {
@@ -314,6 +316,7 @@ pub fn run() {
             http::init(app.handle())?;
             local_kv::init(app.handle())?;
             lsp::init(app.handle())?;
+            ide_mcp::init(app.handle())?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -363,6 +366,11 @@ pub fn run() {
             mcp::mcp_call,
             mcp::mcp_stop,
             mcp::mcp_stop_all,
+            ide_mcp::ide_mcp_status,
+            ide_mcp::ide_mcp_set_enabled,
+            ide_mcp::ide_mcp_ready,
+            ide_mcp::ide_mcp_respond,
+            ide_mcp::ide_mcp_ensure_dir,
             terminal::terminal_open,
             terminal::terminal_write,
             terminal::terminal_resize,
@@ -411,6 +419,7 @@ pub fn run() {
             if let tauri::RunEvent::Exit = event {
                 lsp::shutdown_all(app);
                 mcp::shutdown_all(app);
+                ide_mcp::shutdown(app);
                 terminal::shutdown_all(app);
                 db::shutdown_all(app);
                 agent_browser::shutdown();

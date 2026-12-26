@@ -1,4 +1,4 @@
-import { isDesktop } from '../platform/detect';
+import { isDesktop, terminalEnter } from '../platform/detect';
 import { tr } from '../i18n';
 import { getWorkspace } from '../fs/store';
 import { ui } from '../stores/app';
@@ -35,7 +35,7 @@ async function runInUserTerminal(
   const { id, created } = await ensureUserTerminal({ cwd, title });
   ui.update((u) => ({ ...u, terminalVisible: true }));
   if (created) await new Promise((r) => setTimeout(r, 30));
-  writeTerminal(id, `${command}\n`);
+  writeTerminal(id, `${command}${terminalEnter()}`);
   return { kind: 'terminal', shown: true };
 }
 

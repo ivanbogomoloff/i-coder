@@ -91,8 +91,10 @@ export function dbQueryText(attrs: string, body: string): string {
 }
 
 /** Visible search row: the query, with the path filter kept for the tooltip. */
-export function searchQueryLabel(attrs: string): { query: string; title: string } {
-  const query = decodeXmlEntities(attrValue(attrs, 'query') ?? '').trim();
+export function searchQueryLabel(attrs: string, body = ''): { query: string; title: string } {
+  const fromBody = decodeXmlEntities(body.replace(/^\r?\n/, '').replace(/\r?\n$/, '')).trim();
+  const fromAttr = decodeXmlEntities(attrValue(attrs, 'query') ?? '').trim();
+  const query = fromBody || fromAttr;
   const filter = decodeXmlEntities(attrValue(attrs, 'path_filter') ?? '').trim();
   const title = [query, filter].filter(Boolean).join(' · ');
   return { query, title };
@@ -292,6 +294,19 @@ function toSegment(
       ...(incomplete ? { incomplete: true } : {}),
     };
   }
+  if (name === 'search_code') {
+    const { query } = searchQueryLabel(attrs, body);
+    const filter = decodeXmlEntities(attrValue(attrs, 'path_filter') ?? '').trim();
+    return {
+      kind: 'action',
+      name,
+      path: filter || query || undefined,
+      attrs: attrs.trim(),
+      body: body.replace(/^\r?\n/, '').replace(/\r?\n$/, ''),
+      selfClosing,
+      ...(incomplete ? { incomplete: true } : {}),
+    };
+  }
   if (name === 'db') {
     const conn = attrValue(attrs, 'conn') ?? '';
     const query = (attrValue(attrs, 'query') ?? body).trim().replace(/\s+/g, ' ');
@@ -369,29 +384,14 @@ function parseDisplaySegmentsUnsafe(raw: string): DisplaySegment[] {
 
 /** Action segment for one `<run_command>`: shown as a block, never as chat text. */
 function commandSegment(command: string): DisplaySegment {
-  if (command.includes('\n')) {
-    const first = command.split('\n')[0] ?? command;
-    return {
-      kind: 'action',
-      name: 'run_command',
-      path: first.length < command.length ? `${first}…` : first,
-      attrs: '',
-      body: command,
-      selfClosing: false,
-    };
-  }
-  const attr = command
-    .replace(/&/g, '&amp;')
-    .replace(/"/g, '&quot;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
+  const first = command.split('\n')[0] ?? command;
   return {
     kind: 'action',
     name: 'run_command',
-    path: command,
-    attrs: `command="${attr}"`,
-    body: '',
-    selfClosing: true,
+    path: first.length < command.length ? `${first}…` : first,
+    attrs: '',
+    body: command,
+    selfClosing: false,
   };
 }
 

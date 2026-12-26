@@ -185,6 +185,7 @@ export type MenuItem =
             class="ctx-item"
             type="button"
             role="menuitem"
+            data-menu-id={item.id}
             disabled={item.disabled}
             aria-haspopup="menu"
             aria-expanded={openSub === item.id}
@@ -212,6 +213,7 @@ export type MenuItem =
                   class:danger={sub.danger}
                   type="button"
                   role="menuitem"
+                  data-menu-id={sub.id}
                   disabled={sub.disabled}
                   onclick={() => {
                     if (sub.disabled) return;
@@ -238,6 +240,7 @@ export type MenuItem =
           class:danger={item.danger}
           type="button"
           role="menuitem"
+          data-menu-id={item.id}
           disabled={item.disabled}
           onclick={() => {
             if (item.disabled) return;

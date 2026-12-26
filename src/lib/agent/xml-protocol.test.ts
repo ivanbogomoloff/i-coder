@@ -1050,7 +1050,31 @@ inc
 });
 
 describe('search_code', () => {
-  it('parses query, path filter, and regex', () => {
+  it('parses a body query with path filter and regex', () => {
+    const parsed = parseXmlActions(`
+<thought>Find the hook.</thought>
+<search_code path_filter="src/" regex="true">export const useAuth</search_code>
+`);
+    expect(parsed.parseErrors).toEqual([]);
+    expect(parsed.actions).toEqual([
+      {
+        type: 'search_code',
+        query: 'export const useAuth',
+        pathFilter: 'src',
+        regex: true,
+      },
+    ]);
+  });
+
+  it('keeps quotes and a redirect inside the tag body', () => {
+    const parsed = parseXmlActions('<search_code>"foo bar" > out</search_code>');
+    expect(parsed.parseErrors).toEqual([]);
+    expect(parsed.actions).toEqual([
+      { type: 'search_code', query: '"foo bar" > out', regex: false },
+    ]);
+  });
+
+  it('still parses the legacy query attribute', () => {
     const parsed = parseXmlActions(`
 <thought>Find the hook.</thought>
 <search_code query="export const useAuth" path_filter="src/" regex="true"/>
@@ -1066,10 +1090,24 @@ describe('search_code', () => {
     ]);
   });
 
+  it('reports a missing query when the body and attribute are empty', () => {
+    const parsed = parseXmlActions('<search_code path_filter="src/"></search_code>');
+    expect(parsed.actions).toEqual([]);
+    expect(parsed.parseErrors[0].content).toContain('Error (search_code): missing query');
+    expect(parsed.parseErrors[0].content).toContain('<search_code>query</search_code>');
+  });
+
+  it('reports an unclosed search_code tag as a parse error', () => {
+    const parsed = parseXmlActions('<thought>Find it.</thought>\n<search_code>useAuth');
+    expect(parsed.actions).toEqual([]);
+    expect(parsed.parseErrors[0].toolName).toBe('search_code');
+    expect(parsed.parseErrors[0].content).toMatch(/unclosed/i);
+  });
+
   it('rejects an invalid regular expression before searching', () => {
     const parsed = parseXmlActions(`
 <thought>Bad pattern.</thought>
-<search_code query="(" regex="true"/>
+<search_code regex="true">(</search_code>
 `);
     expect(parsed.actions).toEqual([]);
     expect(parsed.parseErrors[0].content).toContain('Error (search_code): invalid regular expression');
@@ -1557,6 +1595,22 @@ describe('rewriteDsmlCalls', () => {
       ),
     );
     expect(rewriteDsmlCalls(raw)).toBe('<create_file path="a.txt">hello</create_file>');
+  });
+
+  it('puts a search_code query into the tag body', () => {
+    const raw = dsml(
+      'calls',
+      '',
+      dsml(
+        'invoke',
+        'name="search_code"',
+        `${dsml('parameter', 'name="path_filter" string="true"', 'src/')}${dsml('parameter', 'name="query" string="true"', 'useAuth')}`,
+      ),
+    );
+    expect(rewriteDsmlCalls(raw)).toBe('<search_code path_filter="src/">useAuth</search_code>');
+    expect(parseXmlActions(rewriteDsmlCalls(raw)).actions).toEqual([
+      { type: 'search_code', query: 'useAuth', pathFilter: 'src', regex: false },
+    ]);
   });
 
   it('drops an unknown invoke and an unclosed tail', () => {

@@ -133,14 +133,19 @@ import { activityStatusLine } from './activity-groups';
 import {
   advanceRepetition,
   classifyModelStep,
+  formatLoopBreakWarning,
+  formatLoopRefuse,
   formatStepStop,
   IDENTICAL_STEP_STOP_AT,
   isBrowserOnlyResults,
   isSelfCorrectionStep,
+  LOOP_REFUSE_STOP_AT,
   LOOP_WARN_EN,
   LOOP_WARN_RU,
+  loopRefuseAction,
   MAX_BROWSER_STEPS_WITHOUT_EDIT,
   repetitionAction,
+  toolCallKey,
   toolStepFingerprint,
   type RepetitionState,
   type StepKind,
@@ -769,10 +774,10 @@ const NUDGE_RU =
   'Ты не выдал теги действий и не завершил ответ тегом <done />. Продолжай через теги протокола или закончи кратким отчётом и <done />.';
 
 const NUDGE_TERMINAL_EN =
-  'You did not emit action tags and did not end with <done />. Continue with protocol tags, or finish with a short report and <done />. Multi-line commands and heredocs must use the tag body: <run_command> on its own line, then the script, then </run_command>. Do not put newlines in the command attribute.';
+  'You did not emit action tags and did not end with <done />. Continue with protocol tags, or finish with a short report and <done />. Put every command inside the tag: <run_command>command</run_command>. Multi-line scripts and heredocs use the same body, then </run_command>.';
 
 const NUDGE_TERMINAL_RU =
-  'Ты не выдал теги действий и не завершил ответ тегом <done />. Продолжай через теги протокола или закончи кратким отчётом и <done />. Многострочные команды и heredoc клади в тело тега: <run_command> на отдельной строке, затем скрипт, затем </run_command>. Не клади перевод строки в атрибут command.';
+  'Ты не выдал теги действий и не завершил ответ тегом <done />. Продолжай через теги протокола или закончи кратким отчётом и <done />. Клади команду внутрь тега: <run_command>команда</run_command>. Многострочный скрипт и heredoc — в том же теле, затем </run_command>.';
 
 const NUDGE_PLAN_EN =
   'You did not finish with <done /> and did not emit a search_code, read_file, or list_directory tag. Continue research with one of those tags, or emit <plan_questions> with 2–4 <question> items and end with <done />, or output the full markdown plan (`- [ ]` steps, prose, and fenced code are allowed) and end with <done />. Do not ask in free markdown. Do NOT emit create_file, edit_file, or other write tags.';
@@ -1263,6 +1268,33 @@ function peekRunningAgentCommand(fs: AnyWorkspaceFs): string {
   const root = workspaceRootPath(fs);
   if (!root) return '';
   return peekPendingAgentCommand(root);
+}
+
+function actionCallParts(
+  actions: XmlAction[],
+  pollCommand: string,
+): { toolName: string; path?: string }[] {
+  return actions
+    .filter((action) => action.type !== 'switch_mode')
+    .map((action) => {
+      const path =
+        action.type === 'poll_command'
+          ? pollCommand || undefined
+          : actionPathLabel(action) || undefined;
+      return { toolName: action.type, path };
+    });
+}
+
+function refuseBlockedLoopCalls(
+  calls: { toolName: string; path?: string }[],
+  ru: boolean,
+): { toolName: string; path?: string; content: string }[] {
+  const content = formatLoopRefuse(calls, ru);
+  return calls.map((call) => ({
+    toolName: call.toolName,
+    ...(call.path ? { path: call.path } : {}),
+    content,
+  }));
 }
 
 const CANCELLED_COMMAND_STDERR = 'Command cancelled by the user.';
@@ -2087,6 +2119,8 @@ async function runAgentLoop(opts: {
     let lastUserContextSnapshot = '';
     let editStreak: EditStreak = null;
     let repetition: RepetitionState | null = null;
+    let blockedCallKey = '';
+    let loopRefuseCount = 0;
     let browserStepsWithoutEdit = 0;
     const inPlan = mode === 'plan';
     const appendRunUser = (messages: ModelMessage[], content: string) =>
@@ -2607,6 +2641,18 @@ async function runAgentLoop(opts: {
           break;
         }
 
+        const attemptCalls = actionCallParts(parsed.actions, peekRunningAgentCommand(fs));
+        const attemptKey = toolCallKey(attemptCalls);
+        let loopRefused = false;
+        if (blockedCallKey && attemptKey === blockedCallKey) {
+          loopRefuseCount += 1;
+          actionResults = refuseBlockedLoopCalls(attemptCalls, ru);
+          loopRefused = true;
+        } else if (blockedCallKey) {
+          blockedCallKey = '';
+          loopRefuseCount = 0;
+        }
+
         const editedModes = new Set<'terminal' | 'browser'>();
         const execActions = async (batch: XmlAction[], execMode: ChatMode) => {
           if (!batch.length) return;
@@ -2658,7 +2704,9 @@ async function runAgentLoop(opts: {
         };
 
         const hasSwitch = orchestrated && parsed.actions.some((action) => action.type === 'switch_mode');
-        if (hasSwitch) {
+        if (loopRefused) {
+          // The blocked call stays unexecuted; the refuse result goes back to the model.
+        } else if (hasSwitch) {
           let batch: XmlAction[] = [];
           const flush = () => execActions(batch.splice(0), activeMode);
           for (const action of parsed.actions) {
@@ -2700,73 +2748,101 @@ async function runAgentLoop(opts: {
           await execActions(parsed.actions, activeMode);
         }
         if (stopForLock) break;
-        noteToolPaths(projectPaths, actionResults);
-        publishRun(sessionId, { toolLine: null }, opts.signal);
-        if (actionResults.some((result) => TREE_CHANGING_TOOLS.has(result.toolName))) {
-          wroteFiles = true;
-        }
-        const searchOnly =
-          actionResults.length > 0 &&
-          actionResults.every((result) => result.toolName === 'search_code');
-        if (!searchOnly) {
-          const synced = advanceEditStreak(editStreak, actionResults);
-          editStreak = synced.streak;
-          for (const index of synced.fullViewIndexes) {
-            const result = actionResults[index];
-            if (!result?.path) continue;
-            try {
-              const body = await fs.readFile(result.path);
-              result.content = formatStateSyncAck(result.path, body);
-            } catch {
-              // Keep the diff ACK when the file cannot be reread.
+        if (!loopRefused) {
+          noteToolPaths(projectPaths, actionResults);
+          publishRun(sessionId, { toolLine: null }, opts.signal);
+          if (actionResults.some((result) => TREE_CHANGING_TOOLS.has(result.toolName))) {
+            wroteFiles = true;
+          }
+          const searchOnly =
+            actionResults.length > 0 &&
+            actionResults.every((result) => result.toolName === 'search_code');
+          if (!searchOnly) {
+            const synced = advanceEditStreak(editStreak, actionResults);
+            editStreak = synced.streak;
+            for (const index of synced.fullViewIndexes) {
+              const result = actionResults[index];
+              if (!result?.path) continue;
+              try {
+                const body = await fs.readFile(result.path);
+                result.content = formatStateSyncAck(result.path, body);
+              } catch {
+                // Keep the diff ACK when the file cannot be reread.
+              }
             }
           }
+        } else {
+          publishRun(sessionId, { toolLine: null }, opts.signal);
         }
 
         feedbackParts.push(...appendToolFeedback(sessionId, actionResults, agentTurnId));
         if (runSignal()?.aborted) break;
-        for (const editMode of editedModes) {
-          feedbackParts.push(changedFilesLine(terminalChangedFiles(sessionId), ru, editMode));
-        }
+        if (loopRefused) {
+          if (loopRefuseAction(loopRefuseCount) === 'stop') {
+            spend(
+              classifyModelStep({
+                results: actionResults,
+                parseErrors: parsed.parseErrors.length > 0,
+                compacted: compactedThisStep,
+                switched: switchedMode,
+              }),
+            );
+            appendStepStop('loop', { used: loopRefuseCount, limit: LOOP_REFUSE_STOP_AT });
+            break;
+          }
+        } else {
+          for (const editMode of editedModes) {
+            feedbackParts.push(changedFilesLine(terminalChangedFiles(sessionId), ru, editMode));
+          }
 
-        if (
-          inPlan &&
-          actionResults.some(
-            (a) =>
-              a.toolName === 'read_file' ||
-              a.toolName === 'list_directory' ||
-              a.toolName === 'search_code',
-          )
-        ) {
-          feedbackParts.push(planContinueLine(ru, mcpToolsOn));
-        }
+          if (
+            inPlan &&
+            actionResults.some(
+              (a) =>
+                a.toolName === 'read_file' ||
+                a.toolName === 'list_directory' ||
+                a.toolName === 'search_code',
+            )
+          ) {
+            feedbackParts.push(planContinueLine(ru, mcpToolsOn));
+          }
 
-        repetition = advanceRepetition(repetition, toolStepFingerprint(actionResults));
-        if (isBrowserOnlyResults(actionResults)) browserStepsWithoutEdit += 1;
-        else if (actionResults.length) browserStepsWithoutEdit = 0;
-        const repeated = repetition ? repetitionAction(repetition.streak) : 'ok';
-        if (repeated === 'stop' || browserStepsWithoutEdit >= MAX_BROWSER_STEPS_WITHOUT_EDIT) {
-          spend(
-            classifyModelStep({
-              results: actionResults,
-              parseErrors: parsed.parseErrors.length > 0,
-              compacted: compactedThisStep,
-              switched: switchedMode,
-            }),
-          );
-          appendStepStop(
-            'loop',
-            repeated === 'stop'
-              ? { used: repetition?.streak ?? IDENTICAL_STEP_STOP_AT, limit: IDENTICAL_STEP_STOP_AT }
-              : { used: browserStepsWithoutEdit, limit: MAX_BROWSER_STEPS_WITHOUT_EDIT },
-          );
-          break;
+          repetition = advanceRepetition(repetition, toolStepFingerprint(actionResults));
+          if (isBrowserOnlyResults(actionResults)) browserStepsWithoutEdit += 1;
+          else if (actionResults.length) browserStepsWithoutEdit = 0;
+          const repeated = repetition ? repetitionAction(repetition.streak) : 'ok';
+          if (repeated === 'stop' || browserStepsWithoutEdit >= MAX_BROWSER_STEPS_WITHOUT_EDIT) {
+            spend(
+              classifyModelStep({
+                results: actionResults,
+                parseErrors: parsed.parseErrors.length > 0,
+                compacted: compactedThisStep,
+                switched: switchedMode,
+              }),
+            );
+            appendStepStop(
+              'loop',
+              repeated === 'stop'
+                ? { used: repetition?.streak ?? IDENTICAL_STEP_STOP_AT, limit: IDENTICAL_STEP_STOP_AT }
+                : { used: browserStepsWithoutEdit, limit: MAX_BROWSER_STEPS_WITHOUT_EDIT },
+            );
+            break;
+          }
+          if (repeated === 'warn') feedbackParts.push(ru ? LOOP_WARN_RU : LOOP_WARN_EN);
+          if (repeated === 'break') {
+            feedbackParts.push(formatLoopBreakWarning(actionResults, ru));
+            blockedCallKey = toolCallKey(actionResults);
+            loopRefuseCount = 0;
+          }
         }
-        if (repeated === 'warn') feedbackParts.push(ru ? LOOP_WARN_RU : LOOP_WARN_EN);
       } else {
         editStreak = null;
         // A rejected `<done />` while the same command is still running is not a new action.
-        if (!peekRunningAgentCommand(fs)) repetition = advanceRepetition(repetition, '');
+        if (!peekRunningAgentCommand(fs)) {
+          repetition = advanceRepetition(repetition, '');
+          blockedCallKey = '';
+          loopRefuseCount = 0;
+        }
       }
 
       if (opts.markPlanComplete) {

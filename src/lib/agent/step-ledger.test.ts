@@ -1,12 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import {
   classifyModelStep,
+  formatLoopBreakWarning,
+  formatLoopRefuse,
   formatStepStop,
   isBrowserOnlyResults,
   isFailedBrowserResult,
   isFailedCommandResult,
   isSelfCorrectionStep,
+  loopRefuseAction,
   stepKindFromTools,
+  toolCallKey,
   toolStepFingerprint,
 } from './step-ledger';
 
@@ -218,6 +222,42 @@ describe('formatStepStop', () => {
         ru: false,
       }),
     ).toContain('The run stopped because the actions looped (8 of 8)');
+    expect(
+      formatStepStop({
+        reason: 'loop',
+        spent: ['read', 'read', 'read', 'read'],
+        limit: 4,
+        used: 4,
+        plan: false,
+        ru: false,
+      }),
+    ).toContain('The run stopped because the actions looped (4 of 4)');
+  });
+});
+
+describe('formatLoopBreakWarning', () => {
+  it('names the repeated call and asks the model to change approach', () => {
+    expect(formatLoopBreakWarning([{ toolName: 'run_command', path: 'composer dump-autoload' }], true)).toBe(
+      '[SYSTEM WARNING: LOOP DETECTED] Ты вызвал "run_command composer dump-autoload" с теми же аргументами 3 раза подряд и получил одинаковый результат. Повторять это действие бессмысленно. Остановись, проанализируй причину неудачи и выбери принципиально другой инструмент или подход. Если решения нет — вернись к пользователю и опиши проблему.',
+    );
+    expect(formatLoopBreakWarning([{ toolName: 'read_file', path: 'a.js' }], false)).toContain(
+      '[SYSTEM WARNING: LOOP DETECTED] You called "read_file a.js"',
+    );
+    expect(formatLoopBreakWarning([{ toolName: 'poll_command' }], false)).toContain('"poll_command"');
+    expect(formatLoopRefuse([{ toolName: 'read_file', path: 'a.js' }], false)).toMatch(
+      /^Error \(read_file\): \[SYSTEM WARNING: LOOP DETECTED\]/,
+    );
+  });
+});
+
+describe('toolCallKey', () => {
+  it('ignores the result body so a refuse still matches the blocked call', () => {
+    expect(toolCallKey([{ toolName: 'run_command', path: 'pwd' }])).toBe('run_command|pwd');
+    expect(toolCallKey([{ toolName: 'poll_command', path: 'npm install' }])).toBe(
+      'poll_command|npm install',
+    );
+    expect(loopRefuseAction(1)).toBe('refuse');
+    expect(loopRefuseAction(2)).toBe('stop');
   });
 });
 
