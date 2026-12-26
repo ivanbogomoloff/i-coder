@@ -707,8 +707,11 @@ function appendChatError(sessionId: string, err: LlmHttpError, provider?: string
   });
 }
 
-function runFailureText(err: unknown, ru: boolean): string {
-  if (isBrowserFetchFailure(err)) return browserFetchFailureText(ru);
+function runFailureText(err: unknown, ru: boolean, provider?: string): string {
+  if (isBrowserFetchFailure(err)) {
+    if (provider === 'codex') return tr('lib.codex.streamFailed');
+    return browserFetchFailureText(ru);
+  }
   if (err instanceof Error && err.message.trim()) return err.message;
   if (typeof err === 'string' && err.trim()) return err.trim();
   return ru
@@ -726,7 +729,7 @@ function appendRunError(sessionId: string, err: unknown, ru: boolean, provider?:
   appendSessionMessage(sessionId, {
     id: createId(),
     role: 'error',
-    content: runFailureText(err, ru),
+    content: runFailureText(err, ru, provider),
     errorRetryable: true,
     createdAt: Date.now(),
   });

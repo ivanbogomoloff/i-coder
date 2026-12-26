@@ -639,6 +639,11 @@ async fn proxy_request(
         eprintln!("desktop-http {method} {described} stream end 0B 0 chunks {}ms", started.elapsed().as_millis());
         return Ok(());
     }
+    let content_type = copied
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
+        .map(|(_, value)| value.as_str())
+        .unwrap_or("-");
     let mut body_bytes: u64 = 0;
     let mut body_chunks: u64 = 0;
     loop {
@@ -668,8 +673,12 @@ async fn proxy_request(
             }
             Err(err) => {
                 let message = error_chain(&err);
-                eprintln!("desktop-http {method} {described} stream error: {message}");
-                let _ = write_chunk_end(socket).await;
+                eprintln!(
+                    "desktop-http {method} {described} stream error: {message} {body_bytes}B {body_chunks} chunks {content_type} {}ms",
+                    started.elapsed().as_millis()
+                );
+                // Close mid-chunk so the webview sees a failed body read, not an empty 200.
+                let _ = socket.shutdown().await;
                 return Ok(());
             }
         }
@@ -990,6 +999,52 @@ mod tests {
         let (status, body) = response_body(&out);
         assert_eq!(status, 204);
         assert!(body.is_empty());
+    }
+
+    async fn serve_truncated_stream() -> u16 {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = Vec::new();
+            let mut tmp = [0u8; 1024];
+            loop {
+                let n = sock.read(&mut tmp).await.unwrap();
+                if n == 0 {
+                    return;
+                }
+                buf.extend_from_slice(&tmp[..n]);
+                if buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                    break;
+                }
+            }
+            sock.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n")
+                .await
+                .unwrap();
+            sock.write_all(b"5\r\nhello\r\n").await.unwrap();
+            sock.flush().await.unwrap();
+        });
+        port
+    }
+
+    #[tokio::test]
+    async fn loopback_drops_truncated_chunked_stream() {
+        let upstream = serve_truncated_stream().await;
+        let shared = Arc::new(Shared {
+            follow: build_client(false),
+            manual: build_client(true),
+            jar: Mutex::new(CookieJar { cookies: Vec::new() }),
+            jar_path: Mutex::new(None),
+        });
+        let port = spawn_loopback(shared).unwrap();
+        let raw = loopback_exchange(port, upstream).await;
+        let text = String::from_utf8_lossy(&raw);
+        assert!(text.starts_with("HTTP/1.1 200"));
+        assert!(text.contains("hello"));
+        assert!(
+            !raw.windows(5).any(|w| w == b"0\r\n\r\n"),
+            "truncated upstream must not be closed as a successful chunked body"
+        );
     }
 
     #[tokio::test]

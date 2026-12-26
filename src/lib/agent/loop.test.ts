@@ -2607,6 +2607,27 @@ describe('run interruptions stay in the chat', () => {
     expect(get(messages).some((m) => m.role === 'user')).toBe(true);
   });
 
+  it('shows a Codex stream failure after transport retries', async () => {
+    const model = fakeModel({
+      provider: 'codex',
+      modelId: 'gpt-5.4',
+      apiKey: '',
+      baseURL: 'http://127.0.0.1:10531/v1',
+    });
+    models.set([model]);
+    activeModelId.set(model.id);
+    mockStreamText.mockImplementation(() => failingStream(new TypeError('Load failed')));
+
+    await runAgent('проверь сборку', hooks);
+
+    expect(mockStreamText).toHaveBeenCalledTimes(3);
+    const errs = get(messages).filter((m) => m.role === 'error');
+    expect(errs).toHaveLength(1);
+    expect(errs[0]?.content).toBe(
+      'The Codex proxy stream was interrupted. Check the openai-oauth logs and try again.',
+    );
+  });
+
   it('records an unexpected run error in the chat', async () => {
     mockStreamText.mockImplementation(() => failingStream(new Error('disk exploded')));
 

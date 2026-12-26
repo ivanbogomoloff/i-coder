@@ -238,6 +238,55 @@ describe('model request settings', () => {
     expect(flash.generationConfig).toEqual({ temperature: 0.4 });
   });
 
+  it('writes Codex effort without temperature or extra_body', () => {
+    const init = applyModelRequestToInit(
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          model: 'gpt-5.4',
+          messages: [],
+          stream: true,
+          temperature: 0.9,
+          extra_body: { chat_template_kwargs: { enable_thinking: true } },
+          reasoning_effort: 'none',
+        }),
+      },
+      defaultModelRequest(),
+      { provider: 'codex', modelId: 'gpt-5.4' },
+    );
+    expect(JSON.parse(String(init.body))).toEqual({
+      model: 'gpt-5.4',
+      messages: [],
+      stream: true,
+      reasoning_effort: 'medium',
+    });
+  });
+
+  it('omits Codex reasoning_effort when thinking is off', () => {
+    const settings = withActiveValues(selectModelRequestPreset(defaultModelRequest(), 'low'), {
+      thinking: false,
+      temperature: 0.2,
+    });
+    const init = applyModelRequestToInit(
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          model: 'gpt-5.4',
+          messages: [],
+          temperature: 0.9,
+          reasoning_effort: 'none',
+          extra_body: { chat_template_kwargs: { enable_thinking: false } },
+        }),
+      },
+      settings,
+      { provider: 'codex', modelId: 'gpt-5.4' },
+    );
+    expect(JSON.parse(String(init.body))).toEqual({
+      model: 'gpt-5.4',
+      messages: [],
+    });
+  });
+
   it('keeps llama.cpp on the OpenAI sampling body', () => {
     const init = applyModelRequestToInit(
       { method: 'POST', body: JSON.stringify({ model: 'local', messages: [] }) },

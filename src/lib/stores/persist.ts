@@ -300,6 +300,9 @@ function normalizeImportedModel(raw: unknown, legacyReply?: ReplyLanguage): LlmM
     ...(boundedInt(m.retryBackoffSeconds, 0, 300) != null
       ? { retryBackoffSeconds: boundedInt(m.retryBackoffSeconds, 0, 300) }
       : {}),
+    ...(typeof m.oauthFile === 'string' && m.oauthFile.trim()
+      ? { oauthFile: m.oauthFile.trim() }
+      : {}),
     ...replyLanguageField(provider, m.replyLanguage, legacyReply),
     ...securityField(m.security),
     folderId,

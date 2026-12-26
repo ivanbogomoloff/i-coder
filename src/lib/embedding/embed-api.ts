@@ -6,7 +6,9 @@ import {
   ICODER_LITE_BUILTIN_ID,
   ICODER_PRO_BUILTIN_ID,
   icoderTariff,
+  isCodexProvider,
   isIcoderFamily,
+  resolveByokApiKey,
   type LlmModel,
 } from '../types';
 import type { AuthUsage } from '../auth/api';
@@ -99,8 +101,8 @@ export function buildEmbedSpec(model: LlmModel, suffix: '/embeddings' | '/rerank
     headers.Authorization = `Bearer ${model.apiKey.trim() || 'icoder'}`;
     headers['X-ICoder-Tariff'] = icoderTariff(model.provider);
     headers[roleHeader] = '1';
-  } else if (model.apiKey) {
-    headers.Authorization = `Bearer ${model.apiKey}`;
+  } else if (model.apiKey || isCodexProvider(model.provider)) {
+    headers.Authorization = `Bearer ${resolveByokApiKey(model)}`;
   }
   const proxyUrl = (model.proxyUrl ?? '').trim() || defaultProxyUrlFor(model.provider);
   let url = target;

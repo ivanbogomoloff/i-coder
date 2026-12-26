@@ -5,7 +5,20 @@
   let { kind }: { kind: LocalGuideKind } = $props();
 </script>
 
-{#if kind === 'ollama'}
+{#if kind === 'codex'}
+  <div class="alert-warn" role="note">
+    <span>⚠️</span>
+    <div>
+      <strong>{$t('settings.models.local.codex.title')}</strong>
+      {$t('settings.models.local.browser')}
+      <ol class="yandex-steps">
+        <li>{$t('settings.models.local.codex.step1')}</li>
+        <li>{$t('settings.models.local.codex.step2')}</li>
+        <li>{$t('settings.models.local.codex.step3')}</li>
+      </ol>
+    </div>
+  </div>
+{:else if kind === 'ollama'}
   <div class="alert-warn" role="note">
     <span>⚠️</span>
     <div>

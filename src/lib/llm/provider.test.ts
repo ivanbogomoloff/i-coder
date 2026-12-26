@@ -352,6 +352,26 @@ describe('createProxyModel', () => {
     expect(body.messages[0].content[1].type).toBe('image_url');
   });
 
+  it('sends Codex sampling without extra_body', async () => {
+    await createProxyModel(
+      openaiModel({
+        provider: 'codex',
+        baseURL: 'http://127.0.0.1:10531/v1',
+        modelId: 'gpt-5.4',
+        apiKey: '',
+      }),
+    );
+    await capturedFetch!('http://127.0.0.1:10531/v1/chat/completions', {
+      method: 'POST',
+      body: JSON.stringify({ model: 'gpt-5.4', messages: [], stream: true }),
+    });
+    const [, , init] = proxyFetch.mock.calls[0] as [string, string, RequestInit];
+    const body = JSON.parse(String(init.body));
+    expect(body.temperature).toBeUndefined();
+    expect(body.reasoning_effort).toBe('medium');
+    expect(body.extra_body).toBeUndefined();
+  });
+
   it('writes the expert preset into the BYOK body and omits the budget', async () => {
     modelRequest.set(selectModelRequestPreset(defaultModelRequest(), 'high'));
     await createProxyModel(openaiModel());

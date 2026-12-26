@@ -82,6 +82,15 @@ export const PROVIDERS = {
     needsSessionId: false,
     icoderFamily: false,
   },
+  codex: {
+    label: 'Codex (ChatGPT)',
+    baseURL: 'http://127.0.0.1:10531/v1',
+    hasModelCatalog: true,
+    useDefaultProxy: false,
+    ruPrompts: false,
+    needsSessionId: false,
+    icoderFamily: false,
+  },
   icoder_lite: {
     label: 'Токены Lite',
     baseURL: ICODER_BASE_URL,
@@ -123,6 +132,8 @@ export interface LlmModel {
   apiKey: string;
   /** CORS proxy URL; empty = direct fetch (typical for local Ollama). */
   proxyUrl: string;
+  /** Codex auth.json path. Empty uses $CODEX_HOME/auth.json, then ~/.codex/auth.json. */
+  oauthFile?: string;
   /** Max context tokens; empty/unset → provider default (128k / Pro 256k) */
   contextWindow?: number | null;
   /** Extra HTTP headers for OpenAI-compatible requests (`{api_key}` → apiKey). */
@@ -464,7 +475,7 @@ export function providerNeedsSessionId(provider: ProviderId): boolean {
 }
 
 /** BYOK providers that keep custom headers and JSON payload in the model form. */
-const PROVIDERS_WITH_EXTRAS = new Set<ProviderId>(['openai', 'llamacpp', 'anthropic', 'gemini']);
+const PROVIDERS_WITH_EXTRAS = new Set<ProviderId>(['openai', 'llamacpp', 'anthropic', 'gemini', 'codex']);
 
 export function providerSupportsExtras(provider: ProviderId): boolean {
   return PROVIDERS_WITH_EXTRAS.has(provider);
@@ -614,6 +625,19 @@ export function defaultProxyUrlFor(provider: ProviderId): string {
 /** Russian system prompts for RU-hosted providers. */
 export function isRuLlmProvider(provider: ProviderId): boolean {
   return PROVIDERS[provider].ruPrompts;
+}
+
+export function isCodexProvider(provider: ProviderId): boolean {
+  return provider === 'codex';
+}
+
+/** Placeholder key for local Codex proxy: the CLI does not require a real API key. */
+export const CODEX_PLACEHOLDER_API_KEY = 'openai-oauth';
+
+export function resolveByokApiKey(model: Pick<LlmModel, 'provider' | 'apiKey'>): string {
+  if (isIcoderFamily(model.provider)) return model.apiKey.trim() || 'icoder';
+  if (isCodexProvider(model.provider)) return model.apiKey.trim() || CODEX_PLACEHOLDER_API_KEY;
+  return model.apiKey;
 }
 
 export function createId(): string {

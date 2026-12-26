@@ -209,6 +209,18 @@ function anthropicRequestBody(bodyJson: string, settings: ModelRequestSettings):
   return JSON.stringify(parsed);
 }
 
+/** Codex/openai-oauth rejects temperature. Effort is low|medium|high; Qwen extra_body is omitted. */
+function codexRequestBody(bodyJson: string, settings: ModelRequestSettings): string {
+  const parsed = parseRequestBody(bodyJson);
+  if (!parsed) return bodyJson;
+  const current = currentModelRequest(settings);
+  delete parsed.extra_body;
+  delete parsed.temperature;
+  if (current.thinking) parsed.reasoning_effort = current.preset;
+  else delete parsed.reasoning_effort;
+  return JSON.stringify(parsed);
+}
+
 /** Gemini sampling lives under generationConfig. Thinking budget is only sent when the model accepts it. */
 function geminiRequestBody(bodyJson: string, settings: ModelRequestSettings, modelId: string): string {
   const parsed = parseRequestBody(bodyJson);
@@ -236,7 +248,7 @@ function geminiRequestBody(bodyJson: string, settings: ModelRequestSettings, mod
 /**
  * i-coder sends headers only; the gateway assembles the JSON body.
  * OpenAI-compatible BYOK writes temperature, reasoning_effort, and extra_body into the JSON body.
- * Anthropic and Gemini receive their own sampling fields.
+ * Anthropic, Gemini, and Codex receive their own sampling fields.
  */
 export function applyModelRequestToInit(
   init: RequestInit | undefined,
@@ -254,6 +266,7 @@ export function applyModelRequestToInit(
   if (typeof body === 'string') {
     if (opts?.provider === 'anthropic') body = anthropicRequestBody(body, settings);
     else if (opts?.provider === 'gemini') body = geminiRequestBody(body, settings, opts.modelId ?? '');
+    else if (opts?.provider === 'codex') body = codexRequestBody(body, settings);
     else body = mergePayloadIntoBodyJson(body, modelRequestPayload(settings));
   }
   return { ...init, body };

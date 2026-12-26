@@ -9,7 +9,9 @@ import {
   isProviderId,
   PROVIDERS,
   providerHasModelCatalog as providerHasModelCatalogFlag,
+  resolveByokApiKey,
 } from '../types';
+import { ensureCodexSession } from './codex-oauth';
 import { mergePayloadIntoBody, resolveModelHeaders } from './extra';
 import { fetchWithModelRatePolicy } from './rate-policy';
 import { LLM_APP_TITLE, LLM_APP_TITLE_HEADER, llmCacheHeaders } from './session';
@@ -483,10 +485,7 @@ export async function proxyFetch(
 }
 
 async function resolveAuthHeader(model: LlmModel, _proxyUrl: string): Promise<string> {
-  if (isIcoderFamily(model.provider)) {
-    return `Bearer ${model.apiKey.trim() || 'icoder'}`;
-  }
-  return `Bearer ${model.apiKey}`;
+  return `Bearer ${resolveByokApiKey(model)}`;
 }
 
 export interface ProviderModelInfo {
@@ -573,6 +572,7 @@ function parseProviderModelsPayload(json: unknown): ProviderModelInfo[] {
 }
 
 async function fetchModelsResponse(model: LlmModel): Promise<Response> {
+  await ensureCodexSession(model);
   const base = (model.baseURL || PROVIDERS[model.provider].baseURL).replace(/\/$/, '');
   const proxyUrl = resolveProxyUrl(model);
   const headers: Record<string, string> = { Accept: 'application/json' };
@@ -592,13 +592,20 @@ async function fetchModelsResponse(model: LlmModel): Promise<Response> {
     headers['X-ICoder-Tariff'] = icoderTariff(model.provider);
   }
   Object.assign(headers, llmCacheHeaders(model.provider));
-  return fetchWithModelRatePolicy(model, () =>
-    proxyFetch(proxyUrl, target, {
-      method: 'GET',
-      headers,
-      ...(isIcoderFamily(model.provider) ? { credentials: 'include' as const } : {}),
-    }),
-  );
+  const send = () =>
+    fetchWithModelRatePolicy(model, () =>
+      proxyFetch(proxyUrl, target, {
+        method: 'GET',
+        headers,
+        ...(isIcoderFamily(model.provider) ? { credentials: 'include' as const } : {}),
+      }),
+    );
+  let res = await send();
+  if (model.provider === 'codex' && (res.status === 401 || res.status === 502 || res.status === 503)) {
+    await ensureCodexSession(model, { forceLogin: res.status === 401 });
+    res = await send();
+  }
+  return res;
 }
 
 export async function listProviderModels(model: LlmModel): Promise<ProviderModelInfo[]> {
@@ -650,6 +657,7 @@ export interface ChatCompletionParams {
 }
 
 export async function chatCompletions(params: ChatCompletionParams): Promise<Response> {
+  await ensureCodexSession(params.model);
   const base = (params.model.baseURL || PROVIDERS[params.model.provider].baseURL).replace(/\/$/, '');
   const target = `${base}/chat/completions`;
   const icoder = isIcoderFamily(params.model.provider);
@@ -669,6 +677,11 @@ export async function chatCompletions(params: ChatCompletionParams): Promise<Res
   }
   if (!icoder && params.temperature != null) {
     body.temperature = params.temperature;
+  }
+  if (params.model.provider === 'codex') {
+    delete body.temperature;
+    delete body.extra_body;
+    if (body.reasoning_effort === 'none') delete body.reasoning_effort;
   }
   if (params.stop && params.stop.length > 0) {
     body.stop = params.stop;
@@ -691,18 +704,24 @@ export async function chatCompletions(params: ChatCompletionParams): Promise<Res
       headers[key] = value;
     }
   }
-  const res = await fetchWithModelRatePolicy(
-    params.model,
-    () =>
-      proxyFetch(proxyUrl, target, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(body),
-        signal: params.signal,
-        ...(icoder ? { credentials: 'include' as const } : {}),
-      }),
-    params.signal,
-  );
+  const send = () =>
+    fetchWithModelRatePolicy(
+      params.model,
+      () =>
+        proxyFetch(proxyUrl, target, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(body),
+          signal: params.signal,
+          ...(icoder ? { credentials: 'include' as const } : {}),
+        }),
+      params.signal,
+    );
+  let res = await send();
+  if (params.model.provider === 'codex' && (res.status === 401 || res.status === 502 || res.status === 503)) {
+    await ensureCodexSession(params.model, { forceLogin: res.status === 401 });
+    res = await send();
+  }
   if (!res.ok) {
     const text = await res.text();
     if (isProviderHttpErrorStatus(res.status)) {

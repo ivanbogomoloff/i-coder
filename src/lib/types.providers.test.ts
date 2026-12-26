@@ -5,12 +5,14 @@ import {
   createIcoderProBuiltinModel,
   defaultProxyUrlFor,
   icoderTariff,
+  isCodexProvider,
   isIcoderFamily,
   isProviderId,
   isRuLlmProvider,
   providerHasModelCatalog,
   providerNeedsSessionId,
   providerSupportsExtras,
+  resolveByokApiKey,
   type ProviderId,
 } from './types';
 
@@ -65,12 +67,23 @@ describe('PROVIDERS registry', () => {
     });
     expect(PROVIDERS.anthropic.baseURL).toBe('https://api.anthropic.com/v1');
     expect(PROVIDERS.gemini.baseURL).toBe('https://generativelanguage.googleapis.com/v1beta');
+    expect(PROVIDERS.codex).toMatchObject({
+      label: 'Codex (ChatGPT)',
+      baseURL: 'http://127.0.0.1:10531/v1',
+      useDefaultProxy: false,
+      hasModelCatalog: true,
+    });
     expect(defaultProxyUrlFor('anthropic')).toBe('');
     expect(defaultProxyUrlFor('gemini')).toBe('');
     expect(defaultProxyUrlFor('llamacpp')).toBe('');
+    expect(defaultProxyUrlFor('codex')).toBe('');
     expect(isProviderId('anthropic')).toBe(true);
     expect(isProviderId('gemini')).toBe(true);
     expect(isProviderId('llamacpp')).toBe(true);
+    expect(isProviderId('codex')).toBe(true);
+    expect(isCodexProvider('codex')).toBe(true);
+    expect(resolveByokApiKey({ provider: 'codex', apiKey: '' })).toBe('openai-oauth');
+    expect(resolveByokApiKey({ provider: 'codex', apiKey: '  ' })).toBe('openai-oauth');
   });
 
   it('keeps custom headers and payload on openai, llama.cpp, anthropic and gemini', () => {
@@ -78,6 +91,7 @@ describe('PROVIDERS registry', () => {
     expect(providerSupportsExtras('llamacpp')).toBe(true);
     expect(providerSupportsExtras('anthropic')).toBe(true);
     expect(providerSupportsExtras('gemini')).toBe(true);
+    expect(providerSupportsExtras('codex')).toBe(true);
     expect(providerSupportsExtras('ollama')).toBe(false);
     expect(providerSupportsExtras('icoder_lite')).toBe(false);
     expect(providerSupportsExtras('icoder_pro')).toBe(false);

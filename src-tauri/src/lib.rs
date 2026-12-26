@@ -1,6 +1,7 @@
 mod agent_browser;
 mod auth_callback;
 mod clipboard;
+mod codex_oauth;
 mod db;
 mod fetch_page_text;
 mod git;
@@ -399,7 +400,10 @@ pub fn run() {
             db::db_table_page,
             db::db_apply_changes,
             db::db_exec,
-            db::db_close
+            db::db_close,
+            codex_oauth::codex_oauth_status,
+            codex_oauth::codex_oauth_login,
+            codex_oauth::codex_oauth_ensure
         ])
         .build(tauri::generate_context!())
         .expect("error while building i-coder")
@@ -410,6 +414,7 @@ pub fn run() {
                 terminal::shutdown_all(app);
                 db::shutdown_all(app);
                 agent_browser::shutdown();
+                codex_oauth::shutdown_all();
             }
         });
 }

@@ -3,7 +3,7 @@ import { modelSecurityBadgeCount, type LlmModel, type ProviderId } from '../../.
 
 export type ModelFormTab = 'main' | 'capabilities' | 'network' | 'security';
 
-export type LocalGuideKind = 'ollama' | 'llamacpp';
+export type LocalGuideKind = 'ollama' | 'llamacpp' | 'codex';
 
 export type HintPart = {
   text: string;
@@ -34,7 +34,7 @@ export const BUILTIN_MODEL_FORM_TABS: { id: 'main' | 'security'; label: string }
   { id: 'security', label: 'settings.models.tab.security' },
 ];
 
-type ByokProviderId = 'openai' | 'ollama' | 'llamacpp' | 'anthropic' | 'gemini';
+type ByokProviderId = 'openai' | 'ollama' | 'llamacpp' | 'anthropic' | 'gemini' | 'codex';
 
 export const PROVIDER_FORM_META: Record<ByokProviderId, ProviderFormMeta> = {
   openai: {
@@ -97,6 +97,15 @@ export const PROVIDER_FORM_META: Record<ByokProviderId, ProviderFormMeta> = {
     apiKeyOptional: false,
     supportsRoles: false,
     localGuide: null,
+  },
+  codex: {
+    baseUrlPlaceholder: 'http://127.0.0.1:10531/v1',
+    baseUrlHint: 'settings.models.codex.baseUrlHint',
+    modelPlaceholder: 'gpt-5.4',
+    apiKeyHint: [{ text: 'settings.models.codex.apiKey' }],
+    apiKeyOptional: true,
+    supportsRoles: true,
+    localGuide: 'codex',
   },
 };
 

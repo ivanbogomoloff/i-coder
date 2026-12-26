@@ -37,6 +37,7 @@ import {
   RERANK_ROLE,
   resolveRoleModel,
 } from './embed-api';
+import { ensureCodexSession } from '../llm/codex-oauth';
 import {
   cancelIndex,
   embedQueryRemote,
@@ -549,6 +550,7 @@ async function sendItems(items: IndexItem[]): Promise<void> {
   }
   await pinDefaultModels();
   embeddingBlockedReasonStore.set(null);
+  await ensureCodexSession(embedder);
   await enqueueIndex(items, buildEmbedSpec(embedder, '/embeddings', EMBEDDING_ROLE)).catch((error) =>
     console.warn('[embedding] enqueue failed', error),
   );
@@ -736,12 +738,14 @@ export async function searchCodeIndex(
   onBusy?.(true);
   try {
     // Query and rerank go straight to the worker: no debounce, no index queue.
+    await ensureCodexSession(embedder);
     const vector = await embedQueryRemote(buildEmbedSpec(embedder, '/embeddings', EMBEDDING_ROLE), query);
     const k = rerank ? 20 : 3;
     const ids = await searchVectors(vector, k);
     let chosen = ids.slice(0, 3);
     const ranker = rerank && ids.length ? pickReranker() : null;
     if (ranker) {
+      await ensureCodexSession(ranker);
       const docs = ids.map((id) => live.get(id)?.text ?? '');
       const order = await rerankRemote(buildEmbedSpec(ranker, '/rerank', RERANK_ROLE), query, docs, 3);
       const ranked = order.map((index) => ids[index]).filter((id): id is string => !!id);
@@ -776,6 +780,7 @@ export async function searchCodeIndexHits(
   if (balance !== null && balance <= 0) throw new Error(balanceBlockedReason(embedder));
   if (!live.size) return [];
 
+  await ensureCodexSession(embedder);
   const vector = await embedQueryRemote(buildEmbedSpec(embedder, '/embeddings', EMBEDDING_ROLE), q);
   const pool = wantRerank ? Math.max(limit * 2, 40) : limit;
   const ids = await searchVectors(vector, Math.min(live.size, pool));
@@ -785,6 +790,7 @@ export async function searchCodeIndexHits(
     const rankBalance = modelBalance(ranker, get(authState).usage);
     if (rankBalance === null || rankBalance > 0) {
       try {
+        await ensureCodexSession(ranker);
         const docs = ids.map((id) => live.get(id)?.text ?? '');
         const order = await rerankRemote(buildEmbedSpec(ranker, '/rerank', RERANK_ROLE), q, docs, limit);
         const ranked: string[] = [];

@@ -231,6 +231,26 @@ describe('parseModelsSettings providers', () => {
     expect(parsed?.models.find((model) => model.id === 'gem')?.provider).toBe('gemini');
     expect(parsed?.models.find((model) => model.id === 'llama')?.provider).toBe('llamacpp');
   });
+
+  it('keeps a Codex oauthFile path', () => {
+    const parsed = parseModelsSettings({
+      version: 1,
+      models: [
+        byok({
+          id: 'codex',
+          provider: 'codex',
+          baseURL: 'http://127.0.0.1:10531/v1',
+          modelId: 'gpt-5.4',
+          oauthFile: ' /Users/me/.codex/auth.json ',
+        }),
+      ],
+      activeModelId: null,
+    });
+    expect(parsed?.models.find((model) => model.id === 'codex')).toMatchObject({
+      provider: 'codex',
+      oauthFile: '/Users/me/.codex/auth.json',
+    });
+  });
 });
 
 describe('parseModelsSettings fileEditMode', () => {

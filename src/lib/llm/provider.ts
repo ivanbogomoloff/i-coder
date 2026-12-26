@@ -3,7 +3,8 @@ import { createGoogleGenerativeAI } from '@ai-sdk/google';
 import { createOpenAI } from '@ai-sdk/openai';
 import { get } from 'svelte/store';
 import type { ChatMode, LlmModel, ModelRequestSettings } from '../types';
-import { PROVIDERS, defaultProxyUrlFor, icoderTariff, isIcoderFamily } from '../types';
+import { PROVIDERS, defaultProxyUrlFor, icoderTariff, isCodexProvider, isIcoderFamily, resolveByokApiKey } from '../types';
+import { ensureCodexSession } from './codex-oauth';
 import { modelRequest } from '../stores/app';
 import { applyStreamBalance } from '../stores/auth';
 import {
@@ -20,10 +21,7 @@ import { fetchWithModelRatePolicy } from './rate-policy';
 import { LLM_APP_TITLE, LLM_APP_TITLE_HEADER, llmCacheHeaders } from './session';
 
 async function resolveApiKey(model: LlmModel): Promise<string> {
-  if (isIcoderFamily(model.provider)) {
-    return model.apiKey.trim() || 'icoder';
-  }
-  return model.apiKey;
+  return resolveByokApiKey(model);
 }
 
 /** Force empty `model` so the i-coder gateway picks from X-ICoder-Tariff allowlist. */
@@ -127,6 +125,7 @@ export async function createProxyModel(
   requestForFetch?: () => ModelRequestSettings,
   opts?: CreateProxyModelOpts,
 ) {
+  await ensureCodexSession(model);
   const baseURL = (model.baseURL || PROVIDERS[model.provider].baseURL).replace(/\/$/, '');
   const apiKey = await resolveApiKey(model);
   const proxyUrl = (model.proxyUrl ?? '').trim() || defaultProxyUrlFor(model.provider);
@@ -172,16 +171,22 @@ export async function createProxyModel(
     const titled = new Headers(nextInit?.headers || {});
     titled.set(LLM_APP_TITLE_HEADER, LLM_APP_TITLE);
     nextInit = { ...nextInit, headers: titled };
-    const res = await fetchWithModelRatePolicy(
-      model,
-      () =>
-        proxyFetch(proxyUrl, target, {
-          ...nextInit,
-          redirect: 'manual',
-          ...(withSession ? { credentials: 'include' as const } : {}),
-        }),
-      nextInit?.signal,
-    );
+    const send = () =>
+      fetchWithModelRatePolicy(
+        model,
+        () =>
+          proxyFetch(proxyUrl, target, {
+            ...nextInit,
+            redirect: 'manual',
+            ...(withSession ? { credentials: 'include' as const } : {}),
+          }),
+        nextInit?.signal,
+      );
+    let res = await send();
+    if (isCodexProvider(model.provider) && (res.status === 401 || res.status === 502 || res.status === 503)) {
+      await ensureCodexSession(model, { forceLogin: res.status === 401 });
+      res = await send();
+    }
     if (withSession && !imageRequest) noteIcoderCompletionStatus(res.status);
     if (isUnexpectedRedirectResponse(res)) {
       throw llmHttpErrorFromRedirect(res);

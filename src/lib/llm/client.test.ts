@@ -515,6 +515,25 @@ describe('chatCompletions', () => {
     expect(headers.get('X-ICoder-Thinking')).toBe('0');
   });
 
+  it('drops Codex temperature on chat completions', async () => {
+    await chatCompletions({
+      model: openaiModel({
+        provider: 'codex',
+        baseURL: 'http://127.0.0.1:10531/v1',
+        modelId: 'gpt-5.4',
+        apiKey: '',
+        payload: { temperature: 0.7, extra_body: { chat_template_kwargs: { enable_thinking: true } } },
+      }),
+      messages: [{ role: 'user', content: 'hi' }],
+      stream: false,
+      temperature: 0,
+    });
+
+    const body = JSON.parse(String((fetchMock.mock.calls[0] as [string, RequestInit])[1].body));
+    expect(body.temperature).toBeUndefined();
+    expect(body.extra_body).toBeUndefined();
+  });
+
   it('writes stop after payload so a FIM completion is not overridden', async () => {
     await chatCompletions({
       model: openaiModel({ payload: { stop: ['nope'] } }),

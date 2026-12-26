@@ -342,6 +342,7 @@
   function defaultModelIdFor(p: ProviderId): string {
     if (p === 'ollama') return 'llama3.2';
     if (p === 'llamacpp') return '';
+    if (p === 'codex') return '';
     if (p === 'anthropic') return 'claude-sonnet-4-5';
     if (p === 'gemini') return 'gemini-2.5-flash';
     return 'gpt-4o';
@@ -453,6 +454,10 @@
     loadingModels = true;
     setStatus('');
     try {
+      if (editing.provider === 'codex') {
+        const { ensureCodexSession } = await import('../lib/llm/codex-oauth');
+        await ensureCodexSession(editing);
+      }
       catalog = await listProviderModels(editing);
       catalogFilter = '';
       catalogOpen = catalog.length > 0;
@@ -503,8 +508,18 @@
     closeModelForm();
   }
 
-  function onSave() {
+  async function onSave() {
     if (!editing || isIcoderBuiltin(editing)) return;
+    if (editing.provider === 'codex') {
+      try {
+        const { ensureCodexSession } = await import('../lib/llm/codex-oauth');
+        await ensureCodexSession(editing);
+      } catch (e) {
+        modelFormTab = 'main';
+        setStatus(e instanceof Error ? e.message : String(e), true);
+        return;
+      }
+    }
     const modelId = editing.modelId.trim();
     if (!modelId) {
       modelFormTab = 'main';
@@ -534,6 +549,7 @@
       proxyUrl: editing.proxyUrl.trim(),
       headers: providerSupportsExtras(editing.provider) ? editing.headers : undefined,
       payload: providerSupportsExtras(editing.provider) ? editing.payload : undefined,
+      oauthFile: editing.provider === 'codex' ? editing.oauthFile?.trim() || undefined : undefined,
       folderId: undefined,
       replyLanguage: normalizeReplyLanguage(editing.replyLanguage),
       security: normalizeModelSecurity(editing.security),

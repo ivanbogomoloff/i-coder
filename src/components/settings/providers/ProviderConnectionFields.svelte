@@ -8,6 +8,7 @@
   import ModelCatalogField from './ModelCatalogField.svelte';
   import { t } from '../../../lib/i18n';
   import { providerFormMeta } from './provider-meta';
+  import CodexAuthFields from './CodexAuthFields.svelte';
   import './provider-form.css';
 
   let {
@@ -58,6 +59,10 @@
   />
   <p class="hint">{$t(meta.baseUrlHint)}</p>
 </div>
+
+{#if model.provider === 'codex' && isDesktop()}
+  <CodexAuthFields bind:model />
+{/if}
 
 <div class="field">
   <label for="key">{$t('settings.models.apiKey')}</label>

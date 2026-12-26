@@ -46,7 +46,10 @@ describe('provider form meta', () => {
     expect(providerFormMeta('ollama').localGuide).toBe('ollama');
     expect(providerFormMeta('llamacpp').localGuide).toBe('llamacpp');
     expect(providerFormMeta('openai').localGuide).toBeNull();
+    expect(providerFormMeta('codex').localGuide).toBe('codex');
+    expect(providerFormMeta('codex').supportsRoles).toBe(true);
     expect(providerFormMeta('llamacpp').apiKeyOptional).toBe(true);
+    expect(providerFormMeta('codex').apiKeyOptional).toBe(true);
     expect(providerFormMeta('openai').apiKeyOptional).toBe(false);
   });
 
