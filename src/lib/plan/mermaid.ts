@@ -47,6 +47,7 @@ type MermaidApi = {
     startOnLoad: boolean;
     securityLevel: 'strict';
     theme: 'default' | 'dark';
+    layout?: string;
   }) => void;
   run: (options: { nodes: HTMLElement[]; suppressErrors: boolean }) => Promise<void>;
 };
@@ -61,6 +62,7 @@ let chain: Promise<void> = Promise.resolve();
 export function renderMermaidIn(
   root: HTMLElement,
   dark: boolean,
+  layout?: string,
 ): { cancel: () => void; done: Promise<void> } {
   let cancelled = false;
   const theme = dark ? 'dark' : 'default';
@@ -89,6 +91,7 @@ export function renderMermaidIn(
       startOnLoad: false,
       securityLevel: 'strict',
       theme,
+      ...(layout ? { layout } : {}),
     });
     try {
       await mermaidApi.run({ nodes: live, suppressErrors: true });

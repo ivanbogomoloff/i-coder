@@ -33,6 +33,7 @@
     openFolderTab,
     openFolderSearchTab,
     openFromSystemClipboard,
+    openHtmlPreviewTab,
     openMediaTab,
     saveEditorFile,
     setSaveNamePrompt,
@@ -45,11 +46,9 @@
   import {
     externalPreviewKind,
     openHtmlPreview,
-    requestHtmlPreview,
     toAbsolutePath,
     workspaceRootOf,
   } from '../lib/fs/preview';
-  import type { EditorPaneId } from '../lib/types';
   import { t } from '../lib/i18n';
   import { ui } from '../lib/stores/app';
   import { appendMention } from '../lib/stores/composer';
@@ -488,10 +487,7 @@
     if (!fs) return;
     if (kind === 'html') {
       if (!isDesktop()) {
-        const pane: EditorPaneId = get(ui).focusedPane === 'split' && get(ui).split ? 'split' : 'main';
-        void openFileTab(target.path)
-          .then(() => requestHtmlPreview(pane, target.path))
-          .catch((e) => reportToastError(onToast, e));
+        void openHtmlPreviewTab(target.path).catch((e) => reportToastError(onToast, e));
         return;
       }
       openHtmlPreview(fs, target.path).catch((e) => reportToastError(onToast, e));

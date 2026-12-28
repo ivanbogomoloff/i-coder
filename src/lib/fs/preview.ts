@@ -1,9 +1,7 @@
-import { writable } from 'svelte/store';
 import { tr } from '../i18n';
 import { WorkspaceFs } from './workspace';
 import { IdbWorkspaceFs } from '../cloud/idbFs';
 import { isDesktop } from '../platform/detect';
-import type { EditorPaneId } from '../types';
 import type { AnyWorkspaceFs } from './store';
 
 export type MediaViewerKind = 'image' | 'pdf' | 'video' | 'audio';
@@ -503,22 +501,6 @@ export async function beginHtmlPreview(
       previewSources.delete(sessionId);
     },
   };
-}
-
-export type HtmlPreviewRequest = {
-  pane: EditorPaneId;
-  path: string;
-  n: number;
-};
-
-/** One-shot: the named editor pane should show `path` as an in-tab HTML preview. */
-export const htmlPreviewRequest = writable<HtmlPreviewRequest | null>(null);
-
-let htmlPreviewTicket = 0;
-
-export function requestHtmlPreview(pane: EditorPaneId, path: string): void {
-  htmlPreviewTicket += 1;
-  htmlPreviewRequest.set({ pane, path, n: htmlPreviewTicket });
 }
 
 export async function openHtmlPreview(

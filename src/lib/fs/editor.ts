@@ -53,6 +53,16 @@ import {
   remapFolderCursors,
   resetFolderCursorsUnder,
 } from './folder-tab';
+import {
+  auxFileTabPath,
+  auxFileTabUnder,
+  htmlPreviewTabId,
+  isAuxFileTab,
+  mdPreviewTabId,
+  remapAuxFileTabId,
+  vizSelTabId,
+  vizTabId,
+} from './preview-tab';
 import { isBrowserTab, browserTabId, browserTabSessionId, BROWSER_TAB } from '../browser/tab';
 import { dbTabConnectionId, isDbTab, isDdlTab } from '../db/tab';
 import { clearAiCompleteTab, clearAllAiComplete, collapseAiCompleteTo } from '../editor/ai-complete-session';
@@ -174,9 +184,25 @@ export function isVirtualTab(path: string | null | undefined): boolean {
     isFolderSearchTab(path) ||
     isDbTab(path) ||
     isDdlTab(path) ||
-    isBrowserTab(path)
+    isBrowserTab(path) ||
+    isAuxFileTab(path)
   );
 }
+
+export {
+  auxFileTabPath,
+  htmlPreviewTabId,
+  isAuxFileTab,
+  isHtmlPreviewTab,
+  isMdPreviewTab,
+  isPreviewTab,
+  isVizSelTab,
+  isVizTab,
+  mdPreviewTabId,
+  vizSelTabId,
+  vizSelTabRange,
+  vizTabId,
+} from './preview-tab';
 
 export { isCompareTab, isCommitDiffTab, isCommitSearchTab, isReferencesTab, isFolderSearchTab };
 
@@ -203,6 +229,47 @@ export function openFolderSearchTab(path: string) {
   openMainVirtual(folderSearchTabId(path));
 }
 
+/** Load a text file into `openFiles` without opening its source tab. */
+export async function ensureOpenFile(path: string): Promise<boolean> {
+  if (!path || isVirtualTab(path) || isDiffTab(path) || isBinaryMediaPath(path)) return false;
+  if (get(openFiles).some((file) => file.path === path)) return true;
+  const fs = getWorkspace();
+  if (!fs) return false;
+  try {
+    const loaded = await readOpenText(fs, path);
+    if (!get(openFiles).some((file) => file.path === path)) {
+      openFiles.update((files) => [...files, { path, ...loaded, dirty: false }]);
+      scheduleIndexFile(path, loaded.content);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function openAuxFileTab(path: string, tabId: string): Promise<void> {
+  if (!(await ensureOpenFile(path))) return;
+  openMainVirtual(tabId);
+  markTabReveal('main', tabId);
+}
+
+export async function openMdPreviewTab(path: string): Promise<void> {
+  await openAuxFileTab(path, mdPreviewTabId(path));
+}
+
+export async function openHtmlPreviewTab(path: string): Promise<void> {
+  await openAuxFileTab(path, htmlPreviewTabId(path));
+}
+
+export async function openVizTab(path: string): Promise<void> {
+  await openAuxFileTab(path, vizTabId(path));
+}
+
+export async function openVizSelTab(path: string, from: number, to: number): Promise<void> {
+  if (from === to) return;
+  await openAuxFileTab(path, vizSelTabId(path, from, to));
+}
+
 function pruneFolderSearchSessions() {
   const state = get(ui);
   const open = new Set([...state.openTabs, ...(state.split?.tabs ?? [])]);
@@ -213,7 +280,12 @@ function pruneFolderSearchSessions() {
 function syncGitHistoryWithTabs() {
   const state = get(ui);
   const open = [...state.openTabs, ...(state.split?.tabs ?? [])];
-  void import('../git/repo').then((m) => m.dropGitHistoryIfMissing(open));
+  const held = new Set(open);
+  for (const tab of open) {
+    const source = auxFileTabPath(tab);
+    if (source) held.add(source);
+  }
+  void import('../git/repo').then((m) => m.dropGitHistoryIfMissing(held));
 }
 
 function clearSplitFields(u: UiState): UiState {
@@ -242,6 +314,26 @@ function collapseIfEmpty(u: UiState): UiState {
 function pathInAnyPane(u: UiState, path: string): boolean {
   if (u.openTabs.includes(path)) return true;
   return !!u.split?.tabs.includes(path);
+}
+
+function allOpenTabs(u: UiState): string[] {
+  return [...u.openTabs, ...(u.split?.tabs ?? [])];
+}
+
+/** Source file is still needed by a file tab or by a preview/visualization tab. */
+function sourceHeldByTabs(u: UiState, path: string): boolean {
+  if (pathInAnyPane(u, path)) return true;
+  return allOpenTabs(u).some((tab) => auxFileTabPath(tab) === path);
+}
+
+function unloadSourceIfUnused(path: string, u: UiState) {
+  if (!path || sourceHeldByTabs(u, path)) return;
+  openFiles.update((files) => files.filter((f) => f.path !== path));
+  removeFile(path);
+  dropSvgPreview(path);
+  clearPasteMedia(path);
+  clearImageEdit(path);
+  void import('../treesitter/service').then((m) => m.releaseDocument(path));
 }
 
 function dbConnectionIds(u: UiState): string[] {
@@ -294,18 +386,18 @@ function remapSvgPreview(from: string, to: string) {
 }
 
 function unloadIfUnused(path: string, u: UiState) {
+  const source = auxFileTabPath(path);
+  if (source) {
+    unloadSourceIfUnused(source, u);
+    return;
+  }
   if (isVirtualTab(path)) return;
-  if (pathInAnyPane(u, path)) return;
+  if (sourceHeldByTabs(u, path)) return;
   if (isDiffTab(path)) {
     void import('../git/diff-tab').then((m) => m.dropDiffTab(path));
     return;
   }
-  openFiles.update((files) => files.filter((f) => f.path !== path));
-  removeFile(path);
-  dropSvgPreview(path);
-  clearPasteMedia(path);
-  clearImageEdit(path);
-  void import('../treesitter/service').then((m) => m.releaseDocument(path));
+  unloadSourceIfUnused(path, u);
 }
 
 export type SaveNamePrompt = (opts: {
@@ -323,8 +415,43 @@ export function setSaveNamePrompt(fn: SaveNamePrompt | null) {
 
 /** Unsaved paste/image-edit tabs count as dirty until written to the workspace. */
 export function isEditorPathDirty(path: string): boolean {
-  if (isPasteMediaPath(path) || isImageEditDirty(path)) return true;
-  return get(openFiles).some((f) => f.path === path && f.dirty);
+  const source = auxFileTabPath(path) ?? path;
+  if (isPasteMediaPath(source) || isImageEditDirty(source)) return true;
+  return get(openFiles).some((f) => f.path === source && f.dirty);
+}
+
+function uiAfterClosing(paths: Iterable<string>, pane?: EditorPaneId): UiState {
+  const drop = new Set(paths);
+  const u = get(ui);
+  const closeMain = pane !== 'split';
+  const closeSplit = pane !== 'main';
+  const openTabs = closeMain ? u.openTabs.filter((p) => !drop.has(p)) : u.openTabs;
+  const splitTabs = closeSplit ? (u.split?.tabs.filter((p) => !drop.has(p)) ?? []) : (u.split?.tabs ?? []);
+  return { ...u, openTabs, split: u.split ? { ...u.split, tabs: splitTabs } : null };
+}
+
+function sourceOfCloseableTab(path: string): string | null {
+  return auxFileTabPath(path) ?? (!isVirtualTab(path) && !isDiffTab(path) ? path : null);
+}
+
+/** True when closing this tab would drop the last holder of a dirty source buffer. */
+export function closeWouldLoseDirty(path: string, pane?: EditorPaneId): boolean {
+  const source = sourceOfCloseableTab(path);
+  if (!source || !isEditorPathDirty(source)) return false;
+  return !sourceHeldByTabs(uiAfterClosing([path], pane), source);
+}
+
+/** True when closing these tabs would drop a dirty buffer that nothing else holds. */
+export function closeManyWouldLoseDirty(paths: string[], pane?: EditorPaneId): boolean {
+  const next = uiAfterClosing(paths, pane);
+  const seen = new Set<string>();
+  for (const path of paths) {
+    const source = sourceOfCloseableTab(path);
+    if (!source || seen.has(source) || !isEditorPathDirty(source)) continue;
+    seen.add(source);
+    if (!sourceHeldByTabs(next, source)) return true;
+  }
+  return false;
 }
 
 /** True when any open editor buffer would be lost if tabs were reloaded from disk. */
@@ -344,17 +471,22 @@ function focusedPaneId(): EditorPaneId {
 export function getAllFileTabPaths(u: UiState = get(ui)): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
-  for (const p of u.openTabs) {
-    if (isVirtualTab(p) || isDiffTab(p) || seen.has(p)) continue;
+  const add = (p: string) => {
+    const source = auxFileTabPath(p);
+    if (source) {
+      if (!seen.has(source)) {
+        seen.add(source);
+        out.push(source);
+      }
+      return;
+    }
+    if (isVirtualTab(p) || isDiffTab(p) || seen.has(p)) return;
     seen.add(p);
     out.push(p);
-  }
+  };
+  for (const p of u.openTabs) add(p);
   if (u.split) {
-    for (const p of u.split.tabs) {
-      if (isVirtualTab(p) || isDiffTab(p) || seen.has(p)) continue;
-      seen.add(p);
-      out.push(p);
-    }
+    for (const p of u.split.tabs) add(p);
   }
   return out;
 }
@@ -363,7 +495,13 @@ export function getAllFileTabPaths(u: UiState = get(ui)): string[] {
 export function getActiveFilePaths(u: UiState = get(ui)): string[] {
   const out: string[] = [];
   const pushActive = (tab: string | null) => {
-    if (!tab || isVirtualTab(tab)) return;
+    if (!tab) return;
+    const aux = auxFileTabPath(tab);
+    if (aux) {
+      if (!out.includes(aux)) out.push(aux);
+      return;
+    }
+    if (isVirtualTab(tab)) return;
     const path = isDiffTab(tab) ? diffTabFilePath(tab) : tab;
     if (path && !out.includes(path)) out.push(path);
   };
@@ -381,7 +519,10 @@ export function getFocusedTab(u: UiState = get(ui)): string | null {
 /** Active editor tab that is a real file path, or null if none / virtual. */
 export function getActiveFilePath(u: UiState = get(ui)): string | null {
   const active = getFocusedTab(u);
-  if (!active || isVirtualTab(active)) return null;
+  if (!active) return null;
+  const aux = auxFileTabPath(active);
+  if (aux) return aux;
+  if (isVirtualTab(active)) return null;
   if (isDiffTab(active)) return diffTabFilePath(active);
   return active;
 }
@@ -737,8 +878,9 @@ export async function restoreOpenTabs(): Promise<void> {
   // Tree ancestors of restored tabs: loaded in the background, one path after another.
   void (async () => {
     for (const path of allPaths) {
-      const target = folderTabPath(path) ?? path;
-      if (isVirtualTab(path) && !isFolderTab(path)) continue;
+      const aux = auxFileTabPath(path);
+      const target = folderTabPath(path) ?? aux ?? path;
+      if (isVirtualTab(path) && !isFolderTab(path) && !aux) continue;
       await ensureTreeAncestors(target).catch(() => undefined);
     }
   })();
@@ -758,6 +900,23 @@ export async function restoreOpenTabs(): Promise<void> {
       // A folder tab survives only while its directory still exists in the project.
       if (!keptVirtual.includes(path) && (await folderExists(fs, folderTabPath(path) ?? ''))) {
         keptVirtual.push(path);
+      }
+      continue;
+    }
+    const auxSource = auxFileTabPath(path);
+    if (auxSource) {
+      if (missing.has(auxSource)) continue;
+      if (!keptVirtual.includes(path)) keptVirtual.push(path);
+      if (seenFile.has(auxSource)) continue;
+      seenFile.add(auxSource);
+      try {
+        const text = await readOpenText(fs, auxSource);
+        loaded.push({ path: auxSource, ...text, dirty: false });
+      } catch {
+        missing.add(auxSource);
+        for (let i = keptVirtual.length - 1; i >= 0; i--) {
+          if (auxFileTabPath(keptVirtual[i]) === auxSource) keptVirtual.splice(i, 1);
+        }
       }
       continue;
     }
@@ -793,7 +952,11 @@ export async function restoreOpenTabs(): Promise<void> {
 
   const keepFileTab = (p: string) => loadedSet.has(p) || mediaKept.has(p);
   const filterMain = (tabs: string[]) =>
-    tabs.filter((p) => (isVirtualTab(p) ? keptVirtual.includes(p) : keepFileTab(p)));
+    tabs.filter((p) => {
+      const aux = auxFileTabPath(p);
+      if (aux) return keptVirtual.includes(p) && loadedSet.has(aux);
+      return isVirtualTab(p) ? keptVirtual.includes(p) : keepFileTab(p);
+    });
   const filterSplit = (tabs: string[]) => tabs.filter((p) => !isVirtualTab(p) && keepFileTab(p));
 
   ui.update((u) => {
@@ -1141,22 +1304,21 @@ export function closeOtherFileTabs(path: string, pane?: EditorPaneId) {
 
   const keepPath = inMain || inSplit ? path : null;
 
+  const keptSource = keepPath ? (auxFileTabPath(keepPath) ?? (!isVirtualTab(keepPath) ? keepPath : null)) : null;
   const kept =
-    keepPath && !isVirtualTab(keepPath)
-      ? get(openFiles).find((f) => f.path === keepPath) ?? null
-      : null;
+    keptSource ? get(openFiles).find((f) => f.path === keptSource) ?? null : null;
 
   openFiles.update((files) =>
-    kept ? files.filter((f) => f.path === kept.path) : isVirtualTab(path) ? [] : [],
+    kept ? files.filter((f) => f.path === kept.path) : [],
   );
-  retainSvgPreview((p) => p === keepPath);
-  if (keepPath) {
-    const media = getPasteMedia(keepPath);
-    const edited = getImageEdit(keepPath);
+  retainSvgPreview((p) => p === keptSource);
+  if (keptSource) {
+    const media = getPasteMedia(keptSource);
+    const edited = getImageEdit(keptSource);
     clearAllPasteMedia();
     clearAllImageEdits();
-    if (media) setPasteMedia(keepPath, media);
-    if (edited) setImageEdit(keepPath, edited);
+    if (media) setPasteMedia(keptSource, media);
+    if (edited) setImageEdit(keptSource, edited);
   } else {
     clearAllPasteMedia();
     clearAllImageEdits();
@@ -1241,6 +1403,7 @@ function mapTabId(tab: string, from: string, to: string): string {
     const next = dir != null ? mapPath(dir, from, to) : null;
     return next != null ? folderSearchTabId(next) : tab;
   }
+  if (isAuxFileTab(tab)) return remapAuxFileTabId(tab, from, to);
   if (isVirtualTab(tab) || isDiffTab(tab)) return tab;
   return mapPath(tab, from, to) ?? tab;
 }
@@ -1314,6 +1477,7 @@ function tabUnderPath(tab: string, under: (p: string) => boolean): boolean {
     const dir = folderSearchTabPath(tab);
     return !!dir && under(dir);
   }
+  if (isAuxFileTab(tab)) return auxFileTabUnder(tab, under);
   return under(tab);
 }
 
@@ -1330,7 +1494,7 @@ export function closePathsUnder(path: string) {
   const droppedDiffs: string[] = [];
   ui.update((u) => {
     const openTabs = u.openTabs.filter((p) => {
-      if (isVirtualTab(p) && !isFolderTab(p) && !isFolderSearchTab(p)) return true;
+      if (isVirtualTab(p) && !isFolderTab(p) && !isFolderSearchTab(p) && !isAuxFileTab(p)) return true;
       if (tabUnderPath(p, under)) {
         if (isDiffTab(p)) droppedDiffs.push(p);
         return false;

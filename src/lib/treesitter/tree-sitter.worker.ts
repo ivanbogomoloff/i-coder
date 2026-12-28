@@ -35,6 +35,8 @@ import {
   type SymbolInfo,
   type SynNode,
 } from './symbols';
+import { buildControlFlow } from './cfg';
+import { cfgToMermaid } from './cfg-mermaid';
 import type { WorkerRequest, WorkerResponse } from './types';
 
 const WASM: Record<string, string> = {
@@ -469,6 +471,37 @@ function extractRecentNames(content: string, index: number): Set<string> {
   return names;
 }
 
+    case 'buildCfg': {
+      const languageId = languageIdForPath(msg.path);
+      if (!languageId) {
+        post({ type: 'cfg', id: msg.id, result: null });
+        return;
+      }
+      let tree = docs.get(msg.path)?.tree ?? null;
+      let owned = false;
+      if (!tree || docs.get(msg.path)?.content !== msg.content) {
+        await initParser();
+        const language = await loadLanguage(languageId);
+        if (!language || !parser) {
+          post({ type: 'cfg', id: msg.id, result: null });
+          return;
+        }
+        parser.setLanguage(language);
+        tree = parser.parse(msg.content);
+        owned = true;
+      }
+      try {
+        const range =
+          msg.from != null && msg.to != null && msg.from !== msg.to
+            ? { from: msg.from, to: msg.to }
+            : null;
+        const build = buildControlFlow(tree.rootNode as unknown as SynNode, range);
+        post({ type: 'cfg', id: msg.id, result: cfgToMermaid(build) });
+      } finally {
+        if (owned) tree.delete();
+      }
+      return;
+    }
     case 'completions': {
       const doc = docs.get(msg.path);
       const local = doc?.symbols ?? [];

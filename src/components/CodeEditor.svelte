@@ -8,7 +8,7 @@
   import { acceptCompletion, closeBrackets, closeBracketsKeymap, completionKeymap, nextSnippetField, prevSnippetField } from '@codemirror/autocomplete';
   import { bracketMatching, codeFolding, foldGutter, foldKeymap } from '@codemirror/language';
   import { closeSearchPanel, openSearchPanel, searchKeymap } from '@codemirror/search';
-  import { openFiles, updateFileContent, saveEditorFile } from '../lib/fs/editor';
+  import { openFiles, updateFileContent, saveEditorFile, openVizSelTab } from '../lib/fs/editor';
   import { dispatchExternalDocument } from '../lib/editor/external-doc';
   import { clampCaret, rememberCaret, type CaretPlace } from '../lib/editor/caret-memory';
   import { formatJsonCommand, isJsonPath } from '../lib/editor/format-json';
@@ -895,6 +895,16 @@ import { frameworkPrefs } from '../lib/php/prefs';
     }
     items.push({ kind: 'sep', id: 'sep-file' });
     items.push({ id: 'reveal', label: $t('editor.reveal'), icon: Crosshair, onclick: onRevealFile });
+    if (path && selStart !== selEnd && supportsTreeSitter(path)) {
+      items.push({ kind: 'sep', id: 'sep-viz' });
+      items.push({
+        id: 'visualize',
+        label: $t('editor.visualize'),
+        onclick: () => {
+          void openVizSelTab(path, selStart, selEnd);
+        },
+      });
+    }
     if ($hasGitStore && path) {
       items.push(
         { kind: 'sep', id: 'sep-git' },

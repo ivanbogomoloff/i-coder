@@ -9,6 +9,7 @@ import type { ToastHandler } from '../toast';
 import { languageIdForPath } from './languages';
 import TreeSitterWorker from './tree-sitter.worker.ts?worker';
 import type {
+  CfgWorkerResult,
   CompletionItem,
   DefinitionResult,
   EnclosingResult,
@@ -38,6 +39,7 @@ const definitionWaiters = new Map<number, Waiter<DefinitionResult | null>>();
 const enclosingWaiters = new Map<number, Waiter<EnclosingResult | null>>();
 const renameWaiters = new Map<number, Waiter<RenameSpansResult | null>>();
 const completionWaiters = new Map<number, Waiter<CompletionItem[]>>();
+const cfgWaiters = new Map<number, Waiter<CfgWorkerResult | null>>();
 
 function nextGen(path: string): number {
   const gen = (genByPath.get(path) ?? 0) + 1;
@@ -62,10 +64,15 @@ function failWaiters(message: string) {
     clearTimeout(waiter.timer);
     waiter.reject(new Error(message));
   }
+  for (const waiter of cfgWaiters.values()) {
+    clearTimeout(waiter.timer);
+    waiter.reject(new Error(message));
+  }
   definitionWaiters.clear();
   enclosingWaiters.clear();
   renameWaiters.clear();
   completionWaiters.clear();
+  cfgWaiters.clear();
 }
 
 function ensureWorker(): Worker | null {
@@ -108,6 +115,14 @@ function ensureWorker(): Worker | null {
         waiter.resolve(msg.items);
         return;
       }
+      if (msg.type === 'cfg') {
+        const waiter = cfgWaiters.get(msg.id);
+        if (!waiter) return;
+        cfgWaiters.delete(msg.id);
+        clearTimeout(waiter.timer);
+        waiter.resolve(msg.result);
+        return;
+      }
       if (msg.type === 'error') {
         console.error('tree-sitter', msg.message);
       }
@@ -135,6 +150,12 @@ function ensureWorker(): Worker | null {
           completionWaiters.delete(msg.id);
           clearTimeout(completion.timer);
           completion.resolve([]);
+        }
+        const cfg = cfgWaiters.get(msg.id);
+        if (cfg) {
+          cfgWaiters.delete(msg.id);
+          clearTimeout(cfg.timer);
+          cfg.resolve(null);
         }
       }
     };
@@ -351,6 +372,32 @@ export function getCompletions(
       index,
       prefix,
       member,
+    } satisfies WorkerRequest);
+  });
+}
+
+/** Control-flow diagram for a file or a selected character range. */
+export function buildCfg(
+  path: string,
+  content: string,
+  range?: { from: number; to: number } | null,
+): Promise<CfgWorkerResult | null> {
+  const current = ensureWorker();
+  if (!current || !languageIdForPath(path)) return Promise.resolve(null);
+  const id = ++requestSeq;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      cfgWaiters.delete(id);
+      resolve(null);
+    }, 8_000);
+    cfgWaiters.set(id, { resolve, reject, timer });
+    current.postMessage({
+      type: 'buildCfg',
+      id,
+      path,
+      content,
+      from: range?.from,
+      to: range?.to,
     } satisfies WorkerRequest);
   });
 }

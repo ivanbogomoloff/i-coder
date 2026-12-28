@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { tick, untrack } from 'svelte';
-  import { Crosshair, ExternalLink, Eye, FileDown, Folder, Database, GitCommitHorizontal, Globe, LayoutGrid, List, Minus, MoreHorizontal, PanelLeftClose, Plus, Search, Send } from 'lucide-svelte';
+  import { tick } from 'svelte';
+  import { Crosshair, ExternalLink, Eye, FileDown, Folder, Database, GitCommitHorizontal, Globe, LayoutGrid, List, Minus, MoreHorizontal, PanelLeftClose, Plus, Search, Send, Workflow } from 'lucide-svelte';
   import { folderTabName, folderTabPath, isFolderTab } from '../lib/fs/folder-tab';
   import { folderSearchTabName } from '../lib/search/folder-search-tab';
   import type { FolderViewMode } from '../lib/types';
@@ -21,7 +21,6 @@
     saveEditorFile,
     setFileEncoding,
     updateFileContent,
-    isEditorPathDirty,
     isSettingsTab,
     isPlanTab,
     isVirtualTab,
@@ -30,6 +29,11 @@
     isCommitSearchTab,
     isReferencesTab,
     isFolderSearchTab,
+    closeWouldLoseDirty,
+    closeManyWouldLoseDirty,
+    openMdPreviewTab,
+    openHtmlPreviewTab,
+    openVizTab,
     PLAN_TAB,
     planTabSessionId,
     removeLegacyPlanTab,
@@ -66,7 +70,6 @@
   import { isDesktop } from '../lib/platform/detect';
   import {
     externalPreviewKind,
-    htmlPreviewRequest,
     isBinaryMediaPath,
     isSvgPath,
     mediaViewerKind,
@@ -100,8 +103,20 @@
   import { isBrowserTab, browserTabSessionId } from '../lib/browser/tab';
   import BrowserView from './BrowserView.svelte';
   import { dbConnections, dbTabDirty } from '../lib/db/connections';
+  import {
+    auxFileTabPath,
+    htmlPreviewTabPath,
+    isHtmlPreviewTab,
+    isMdPreviewTab,
+    isVizSelTab,
+    isVizTab,
+    mdPreviewTabPath,
+    vizSelTabRange,
+    vizTabPath,
+  } from '../lib/fs/preview-tab';
 
-  type ViewMode = 'source' | 'preview';
+  import { supportsTreeSitter } from '../lib/treesitter/service';
+  import CodeVizView from './CodeVizView.svelte';
 
   let {
     pane,
@@ -123,28 +138,8 @@
     onRevealInTree: (path: string) => void;
   } = $props();
 
-  /** Режим исходник/предпросмотр свой у каждой панели. */
-  let previewModes = $state<Record<string, ViewMode>>({});
-  /** Веб показывает HTML в этой вкладке. Десктоп открывает системный браузер. */
+  /** Веб показывает HTML во вкладке IDE. Десктоп открывает системный браузер. */
   const embedHtmlPreview = !isDesktop();
-  let seenHtmlPreview = 0;
-  let pendingHtmlPreview = $state<string | null>(null);
-
-  $effect(() => {
-    const req = $htmlPreviewRequest;
-    if (!req || !embedHtmlPreview || req.pane !== pane || req.n === seenHtmlPreview) return;
-    seenHtmlPreview = req.n;
-    pendingHtmlPreview = req.path;
-  });
-
-  $effect(() => {
-    const next = pendingHtmlPreview;
-    if (!next || !tabs.includes(next)) return;
-    pendingHtmlPreview = null;
-    if (externalPreviewKind(next) !== 'html') return;
-    const modes = untrack(() => previewModes);
-    previewModes = { ...modes, [next]: 'preview' };
-  });
 
   const caretPlaces = new Map<string, CaretPlace>();
 
@@ -212,7 +207,9 @@
   });
 
   /** Папка открыта как вкладка-обозреватель: у неё есть путь, но нет тела файла. */
-  const menuIsVirtual = $derived(isVirtualTab(menuTabPath) && !isFolderTab(menuTabPath));
+  const menuIsVirtual = $derived(
+    isVirtualTab(menuTabPath) && !isFolderTab(menuTabPath) && !auxFileTabPath(menuTabPath),
+  );
   const menuIsPlan = $derived(isPlanTab(menuTabPath));
   const menuIsCompare = $derived(isCompareTab(menuTabPath));
   const menuDiff = $derived(
@@ -245,6 +242,10 @@
   const htmlPreviewPath = $derived(
     activeTab && !virtualActive && externalPreviewKind(activeTab) === 'html' ? activeTab : null,
   );
+  const mdPreviewSource = $derived(mdPreviewTabPath(activeTab));
+  const htmlPreviewSource = $derived(htmlPreviewTabPath(activeTab));
+  const auxSource = $derived(auxFileTabPath(activeTab));
+  const visualizable = $derived(!!activeTab && !virtualActive && supportsTreeSitter(activeTab));
   const canSaveAll = $derived(
     $openFiles.some((f) => f.dirty) ||
       [...$pasteMediaStore.keys()].some((path) => tabs.includes(path)) ||
@@ -255,7 +256,6 @@
       !virtualActive &&
       (isBinaryMediaPath(activeTab) || (isSvgPath(activeTab) && $svgPreviewPaths.has(activeTab))),
   );
-  const viewMode = $derived<ViewMode>((activeTab && previewModes[activeTab]) || 'source');
   const httpActive = $derived(
     !!activeTab && !virtualActive && !diffActive && !showingMedia && isHttpClientPath(activeTab),
   );
@@ -268,14 +268,12 @@
     }),
   );
   const dbNames = $derived(new Map($dbConnections.map((conn) => [conn.id, conn.name])));
-  const activeTextFile = $derived(
-    activeTab && !virtualActive && !diffActive && !showingMedia
-      ? ($openFiles.find((file) => file.path === activeTab) ?? null)
-      : null,
-  );
+  const activeTextFile = $derived.by(() => {
+    const path = auxSource ?? (activeTab && !virtualActive && !diffActive && !showingMedia ? activeTab : null);
+    return path ? ($openFiles.find((file) => file.path === path) ?? null) : null;
+  });
   const canSaveActive = $derived(
     !!activeTab &&
-      !virtualActive &&
       !diffActive &&
       (!!activeTextFile || isPasteTab(activeTab) || $imageEditStore.has(activeTab)),
   );
@@ -284,28 +282,19 @@
       !diffActive &&
       !httpActive &&
       activeTab &&
-      viewMode === 'source' &&
       !showingMedia
       ? activeTab
       : null,
   );
-  /** Исходник остаётся смонтированным, пока вкладка открыта, в том числе в режиме предпросмотра. */
+  /** Исходник остаётся смонтированным, пока вкладка открыта. */
   const sourceTabs = $derived(
     tabs.filter(
       (tab) => !isVirtualTab(tab) && !isDiffTab(tab) && !isHttpClientPath(tab) && !isBinaryMediaPath(tab),
     ),
   );
-  const previewTabs = $derived(tabs.filter((tab) => !isVirtualTab(tab) && previewKind(tab)));
-  const htmlPreviewTabs = $derived(
-    embedHtmlPreview
-      ? tabs.filter(
-          (tab) =>
-            !isVirtualTab(tab) &&
-            externalPreviewKind(tab) === 'html' &&
-            previewModes[tab] === 'preview',
-        )
-      : [],
-  );
+  const previewTabs = $derived(tabs.filter((tab) => isMdPreviewTab(tab)));
+  const htmlPreviewTabs = $derived(embedHtmlPreview ? tabs.filter((tab) => isHtmlPreviewTab(tab)) : []);
+  const vizTabs = $derived(tabs.filter((tab) => isVizTab(tab) || isVizSelTab(tab)));
   const httpTabs = $derived(
     tabs.filter((tab) => !isVirtualTab(tab) && !isDiffTab(tab) && isHttpClientPath(tab)),
   );
@@ -338,16 +327,23 @@
   const canCloseOthers = $derived(tabs.length > 1 && !!menuTabPath);
   const desktopRoot = $derived(isDesktop() ? workspaceRootOf($fsStore) : null);
 
-  function setViewMode(mode: ViewMode) {
-    if (!activeTab) return;
-    const htmlEmbed = embedHtmlPreview && externalPreviewKind(activeTab) === 'html';
-    if (!previewable && !htmlEmbed) return;
-    previewModes = { ...previewModes, [activeTab]: mode };
+  function openPreviewLocation(file: string, line: number) {
+    openFileAtLine(file, onOpenFile, line > 0 ? line : undefined);
   }
 
-  function openPreviewLocation(file: string, line: number) {
-    previewModes = { ...previewModes, [file]: 'source' };
-    openFileAtLine(file, onOpenFile, line > 0 ? line : undefined);
+  function openMarkdownPreview() {
+    if (!activeTab || !previewable) return;
+    void openMdPreviewTab(activeTab);
+  }
+
+  function openEmbeddedHtmlPreview() {
+    if (!htmlPreviewPath) return;
+    void openHtmlPreviewTab(htmlPreviewPath);
+  }
+
+  function openCodeViz() {
+    if (!activeTab || !visualizable) return;
+    void openVizTab(activeTab);
   }
 
   let paneEl = $state<HTMLDivElement | null>(null);
@@ -369,7 +365,8 @@
       if (!sessionId) return '';
       return get(chatSessions).find((item) => item.id === sessionId)?.plan?.markdown ?? '';
     }
-    return get(openFiles).find((file) => file.path === tab)?.content ?? '';
+    const source = auxFileTabPath(tab) ?? tab;
+    return get(openFiles).find((file) => file.path === source)?.content ?? '';
   }
 
   async function exportPdf(tab: string) {
@@ -424,6 +421,8 @@
   function filePathOfTab(path: string | null): string | null {
     if (!path) return null;
     if (isFolderTab(path)) return folderTabPath(path);
+    const aux = auxFileTabPath(path);
+    if (aux) return aux;
     if (isVirtualTab(path)) return null;
     if (isDiffTab(path)) return diffTabFilePath(path);
     return path;
@@ -453,6 +452,14 @@
     if (isReferencesTab(path)) return $t('editor.tab.references');
     if (isFolderSearchTab(path)) return $t('editor.tab.folderSearch', { name: folderSearchTabName(path) });
     if (isFolderTab(path)) return folderTabName(path);
+    const md = mdPreviewTabPath(path);
+    if (md) return $t('editor.tab.preview', { name: md.split('/').pop() ?? md });
+    const html = htmlPreviewTabPath(path);
+    if (html) return $t('editor.tab.preview', { name: html.split('/').pop() ?? html });
+    const viz = vizTabPath(path);
+    if (viz) return $t('editor.tab.viz', { name: viz.split('/').pop() ?? viz });
+    const sel = vizSelTabRange(path);
+    if (sel) return $t('editor.tab.vizSel', { name: sel.path.split('/').pop() ?? sel.path });
     return path.split('/').pop() ?? path;
   }
 
@@ -498,9 +505,10 @@
   }
 
   async function onSaveActive() {
-    if (!activeTab || !canSaveActive) return;
+    const path = auxSource ?? activeTab;
+    if (!path || !canSaveActive) return;
     try {
-      await saveEditorFile(activeTab);
+      await saveEditorFile(path);
     } catch (e) {
       reportToastError(onToast, e);
     }
@@ -558,16 +566,12 @@
     onSelectTab(path);
   }
 
-  function isPathDirty(path: string): boolean {
-    return isEditorPathDirty(path);
-  }
-
   async function confirmCloseIfDirty(path: string): Promise<boolean> {
     const dbId = dbTabConnectionId(path);
     if (dbId && get(dbTabDirty)[dbId]) {
       return onConfirm($t('editor.close.tableDirty'));
     }
-    if (!isPathDirty(path)) return true;
+    if (!closeWouldLoseDirty(path, pane)) return true;
     return onConfirm($t('editor.close.fileDirty'));
   }
 
@@ -578,7 +582,7 @@
     })) {
       return onConfirm($t('editor.close.tablesDirty'));
     }
-    if (!paths.some((p) => isPathDirty(p))) return true;
+    if (!closeManyWouldLoseDirty(paths, pane)) return true;
     return onConfirm($t('editor.close.filesDirty'));
   }
 
@@ -802,46 +806,44 @@
       );
     }
     if (previewable) {
-      const showingPreview = viewMode === 'preview';
       items.push(
         { kind: 'sep', id: 'sep-view' },
         {
           id: 'view-mode',
-          label: showingPreview ? $t('editor.source') : $t('editor.preview'),
+          label: $t('editor.preview'),
           icon: Eye,
-          onclick: () => setViewMode(showingPreview ? 'source' : 'preview'),
+          onclick: openMarkdownPreview,
         },
       );
-      if (previewable === 'markdown' && activeTab) {
-        const path = activeTab;
-        const zoom = markdownZoom(path, $markdownZooms);
-        items.push(
-          {
-            id: 'md-zoom-in',
-            label: $t('editor.zoomIn'),
-            icon: Plus,
-            disabled: zoom >= MD_ZOOM_MAX,
-            onclick: () => zoomMarkdown(path, MD_ZOOM_STEP),
-          },
-          {
-            id: 'md-zoom-out',
-            label: $t('editor.zoomOut'),
-            icon: Minus,
-            disabled: zoom <= MD_ZOOM_MIN,
-            onclick: () => zoomMarkdown(path, -MD_ZOOM_STEP),
-          },
-        );
-      }
+    } else if (mdPreviewSource) {
+      const path = mdPreviewSource;
+      const zoom = markdownZoom(path, $markdownZooms);
+      items.push(
+        { kind: 'sep', id: 'sep-view' },
+        {
+          id: 'md-zoom-in',
+          label: $t('editor.zoomIn'),
+          icon: Plus,
+          disabled: zoom >= MD_ZOOM_MAX,
+          onclick: () => zoomMarkdown(path, MD_ZOOM_STEP),
+        },
+        {
+          id: 'md-zoom-out',
+          label: $t('editor.zoomOut'),
+          icon: Minus,
+          disabled: zoom <= MD_ZOOM_MIN,
+          onclick: () => zoomMarkdown(path, -MD_ZOOM_STEP),
+        },
+      );
     } else if (htmlPreviewPath) {
       if (embedHtmlPreview) {
-        const showingPreview = viewMode === 'preview';
         items.push(
           { kind: 'sep', id: 'sep-html' },
           {
             id: 'html-preview',
-            label: showingPreview ? $t('editor.source') : $t('editor.preview'),
+            label: $t('editor.preview'),
             icon: Eye,
-            onclick: () => setViewMode(showingPreview ? 'source' : 'preview'),
+            onclick: openEmbeddedHtmlPreview,
           },
           {
             id: 'html-preview-new-tab',
@@ -860,8 +862,29 @@
           },
         );
       }
+    } else if (htmlPreviewSource) {
+      items.push(
+        { kind: 'sep', id: 'sep-html' },
+        {
+          id: 'html-preview-new-tab',
+          label: $t('editor.openNewTab'),
+          icon: ExternalLink,
+          onclick: () => openHtmlPreviewPath(htmlPreviewSource),
+        },
+      );
     }
-    if (activeTab && (previewable === 'markdown' || isPlanTab(activeTab))) {
+    if (visualizable) {
+      items.push(
+        { kind: 'sep', id: 'sep-viz' },
+        {
+          id: 'visualize',
+          label: $t('editor.visualize'),
+          icon: Workflow,
+          onclick: openCodeViz,
+        },
+      );
+    }
+    if (activeTab && (mdPreviewSource || isPlanTab(activeTab))) {
       const tab = activeTab;
       items.push({
         id: 'export-pdf',
@@ -906,7 +929,8 @@
   <div class="tabbar" oncontextmenu={(e) => e.preventDefault()}>
     <div class="tabs" class:no-scroll={$ui.editorTabsNoScroll} bind:this={tabsEl}>
       {#each tabs as path (path)}
-        {@const file = $openFiles.find((f) => f.path === path)}
+        {@const sourcePath = auxFileTabPath(path) ?? path}
+        {@const file = $openFiles.find((f) => f.path === sourcePath)}
         {@const dirty =
           file?.dirty || isPasteMediaPath(path) || $imageEditStore.has(path)}
         {@const gitKind =
@@ -1059,33 +1083,42 @@
         </div>
       {/if}
     {/each}
-    {#each previewTabs as path (path)}
-      {@const kind = previewKind(path)}
-      {@const shown = activeTab === path && (previewModes[path] ?? 'source') === 'preview'}
-      {#if kind}
+    {#each previewTabs as tab (tab)}
+      {@const path = mdPreviewTabPath(tab)}
+      {@const shown = activeTab === tab}
+      {#if path}
         <div
           class="keep-alive"
           class:off={!shown}
-          class:md-print-host={printHost === path}
+          class:md-print-host={printHost === tab}
           aria-hidden={!shown}
           inert={!shown}
         >
           <FilePreview
             content={$openFiles.find((file) => file.path === path)?.content ?? ''}
-            {kind}
+            kind="markdown"
             scale={markdownZoom(path, $markdownZooms)}
           />
         </div>
       {/if}
     {/each}
-    {#each htmlPreviewTabs as path (path)}
-      {@const shown = activeTab === path}
+    {#each htmlPreviewTabs as tab (tab)}
+      {@const path = htmlPreviewTabPath(tab)}
+      {@const shown = activeTab === tab}
+      {#if path}
+        <div class="keep-alive" class:off={!shown} aria-hidden={!shown} inert={!shown}>
+          <HtmlPreview
+            {path}
+            onOpenLocation={openPreviewLocation}
+            onOpenNewTab={() => openHtmlPreviewPath(path)}
+          />
+        </div>
+      {/if}
+    {/each}
+    {#each vizTabs as tab (tab)}
+      {@const shown = activeTab === tab}
       <div class="keep-alive" class:off={!shown} aria-hidden={!shown} inert={!shown}>
-        <HtmlPreview
-          {path}
-          onOpenLocation={openPreviewLocation}
-          onOpenNewTab={() => openHtmlPreviewPath(path)}
-        />
+        <CodeVizView {tab} {onOpenFile} />
       </div>
     {/each}
     {#each diffTabIds as id (id)}

@@ -78,11 +78,26 @@ export type WorkerRequest =
       index: number;
       prefix: string;
       member?: MemberAccess;
+    }
+  | {
+      type: 'buildCfg';
+      id: number;
+      path: string;
+      content: string;
+      from?: number;
+      to?: number;
     };
+
+export type CfgWorkerResult = {
+  source: string;
+  lines: Record<string, number>;
+  truncated: boolean;
+};
 
 export type WorkerResponse =
   | { type: 'definition'; id: number; result: DefinitionResult | null }
   | { type: 'enclosing'; id: number; result: EnclosingResult | null }
   | { type: 'renameSpans'; id: number; result: RenameSpansResult | null }
   | { type: 'completions'; id: number; items: CompletionItem[] }
+  | { type: 'cfg'; id: number; result: CfgWorkerResult | null }
   | { type: 'error'; id?: number; message: string };
