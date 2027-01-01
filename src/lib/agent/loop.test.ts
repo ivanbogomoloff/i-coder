@@ -2959,7 +2959,7 @@ describe('running agent command wait', () => {
 
     expect(mockStreamText.mock.calls.length).toBeGreaterThanOrEqual(2);
     const second = JSON.stringify(mockStreamText.mock.calls[1][0]);
-    expect(second).not.toContain('Do not emit further tool tags');
+    expect(second).not.toContain('step limit for this run has been reached');
     expect(second).toContain('<poll_command/>');
   });
 

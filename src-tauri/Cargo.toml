@@ -52,6 +52,9 @@ base64 = "0.22"
 futures-util = { version = "0.3", default-features = false, features = ["std", "sink"] }
 # Локальные настройки десктопа. bundled — свой SQLite, без системной библиотеки.
 rusqlite = { version = "0.32", features = ["bundled"] }
+# SSH/SFTP: файлы удалённого проекта. russh-sftp 2.x стыкуется с russh 0.54.
+russh = { version = "0.54", default-features = false, features = ["flate2", "ring", "rsa"] }
+russh-sftp = "2.0"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6.5"

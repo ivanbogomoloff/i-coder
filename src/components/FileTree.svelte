@@ -71,6 +71,7 @@
   import Dialog from './Dialog.svelte';
   import ContextMenu, { type MenuItem, type MenuLeaf } from './ContextMenu.svelte';
   import { reportToastError, type ToastHandler } from '../lib/toast';
+  import { connectionUploadLeaves } from '../lib/ssh/menu';
 
   let {
     nodes,
@@ -852,6 +853,21 @@
       onclick: () => void onCopyFileName(),
     });
     items.push({ kind: 'submenu', id: 'copy-menu', label: $t('editor.copyMenu'), icon: Copy, items: copyItems });
+    if (isDesktop() && menuTarget) {
+      const uploadItems = connectionUploadLeaves(
+        menuTarget.path,
+        (message) => onToast(message),
+        (err) => reportToastError(onToast, err),
+      );
+      if (uploadItems.length) {
+        items.push({
+          kind: 'submenu',
+          id: 'connections',
+          label: $t('editor.connections'),
+          items: uploadItems,
+        });
+      }
+    }
     if ($hasGitStore && menuTarget?.kind === 'file') {
       items.push(
         { kind: 'sep', id: 'sep-git' },

@@ -65,7 +65,7 @@
   import ModelFormContent from './settings/providers/ModelFormContent.svelte';
   import BuiltinModelForm from './settings/providers/BuiltinModelForm.svelte';
   import type { ModelFormTab } from './settings/providers/provider-meta';
-  import { settingsFocusEpoch, settingsSection } from '../lib/fs/editor';
+  import { settingsFocusEpoch, settingsProjectSection, settingsSection } from '../lib/fs/editor';
   import { authState, signOut } from '../lib/stores/auth';
   import ProjectEmbeddingSettings from './ProjectEmbeddingSettings.svelte';
   import ProjectAutocompleteSettings from './ProjectAutocompleteSettings.svelte';
@@ -78,6 +78,7 @@
   import ProjectSearchSettings from './ProjectSearchSettings.svelte';
   import ProjectCodeSettings from './ProjectCodeSettings.svelte';
   import ProjectDatabaseSettings from './ProjectDatabaseSettings.svelte';
+  import ProjectConnectionsSettings from './ProjectConnectionsSettings.svelte';
   import { automationFormRequest } from '../lib/automation/prefs';
   import { frameworkSettingsRequest } from '../lib/php/prefs';
   import { isDesktop } from '../lib/platform/detect';
@@ -151,7 +152,8 @@
     | 'embedding'
     | 'code'
     | 'autocomplete'
-    | 'databases';
+    | 'databases'
+    | 'connections';
   const projectSections = $derived<{ id: ProjectSection; label: string }[]>([
     { id: 'automation', label: $t('settings.project.section.automation') },
     { id: 'lsp', label: $t('settings.project.section.lsp') },
@@ -161,7 +163,10 @@
     { id: 'code', label: $t('settings.project.section.code') },
     { id: 'autocomplete', label: $t('settings.project.section.autocomplete') },
     ...(isDesktop()
-      ? [{ id: 'databases' as const, label: $t('settings.project.section.databases') }]
+      ? [
+          { id: 'databases' as const, label: $t('settings.project.section.databases') },
+          { id: 'connections' as const, label: $t('settings.project.section.connections') },
+        ]
       : []),
   ]);
   let projectSection = $state<ProjectSection>('automation');
@@ -169,6 +174,15 @@
   /** File tree «Автоматизация → Создать» opens the project tab on this subsection. */
   $effect(() => {
     if ($automationFormRequest) projectSection = 'automation';
+  });
+
+  $effect(() => {
+    const next = $settingsProjectSection;
+    if (!next) return;
+    if (projectSections.some((section) => section.id === next)) {
+      projectSection = next as ProjectSection;
+    }
+    settingsProjectSection.set(null);
   });
 
   function focusActiveSettingsTab() {
@@ -1100,6 +1114,8 @@
           <ProjectSearchSettings />
         {:else if projectSection === 'databases'}
           <ProjectDatabaseSettings />
+        {:else if projectSection === 'connections'}
+          <ProjectConnectionsSettings />
         {:else if projectSection === 'code'}
           <ProjectCodeSettings />
         {:else if projectSection === 'autocomplete'}

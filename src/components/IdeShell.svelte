@@ -20,6 +20,7 @@
     Filter,
     ChevronDown,
     Database,
+    Server,
     Settings,
     Search,
     CircleHelp,
@@ -132,11 +133,16 @@
   import TerminalPanel from './TerminalPanel.svelte';
   import { closeAllTerminals, initTerminalEvents, terminalTabs } from '../lib/terminal/sessions';
   import { dbConnections } from '../lib/db/connections';
+  import { sshConnections } from '../lib/ssh/connections';
+  import { sshSidebarOpen, refreshRemoteTree } from '../lib/ssh/tree';
+  import { sshHostPrompt, settleSshHostTrust } from '../lib/ssh/host-trust';
+  import { isRemoteTab, remoteTabRef } from '../lib/ssh/tab';
   import { ddlDocs } from '../lib/db/ddl-doc';
   import { dbSidebarOpen } from '../lib/db/schema-panel';
   import { dbTabConnectionId, ddlTabRef, isDbTab, isDdlTab } from '../lib/db/tab';
   import ContextMenu, { type MenuItem } from './ContextMenu.svelte';
   import DatabaseSidebar from './DatabaseSidebar.svelte';
+  import RemoteFileTree from './RemoteFileTree.svelte';
   import { fsStore } from '../lib/fs/store';
   import Dialog from './Dialog.svelte';
   import LoginPanel from './LoginPanel.svelte';
@@ -294,6 +300,7 @@
     reset: () => void;
   } | null>(null);
   const sidebarDbOpen = $derived($dbSidebarOpen);
+  const sidebarSshOpen = $derived($sshSidebarOpen);
   let ideEl = $state<HTMLDivElement | null>(null);
   let terminalSlotMounted = $state(false);
   let centerEl = $state<HTMLDivElement | null>(null);
@@ -373,6 +380,7 @@
   function toggleTreeNameFilter() {
     if (sidebarSearchOpen) sidebarSearchOpen = false;
     if (sidebarDbOpen) dbSidebarOpen.set(false);
+    if (sidebarSshOpen) sshSidebarOpen.set(false);
     if ($conflictMode) mergeTree?.toggleNameFilter();
     else if (compareTreeVisible) compareTree?.toggleNameFilter();
     else fileTree?.toggleNameFilter();
@@ -385,6 +393,7 @@
     }
     if (!$ui.leftVisible) ui.update((state) => ({ ...state, leftVisible: true }));
     dbSidebarOpen.set(false);
+    sshSidebarOpen.set(false);
     sidebarSearchOpen = true;
     void sidebarSearch?.focus();
   }
@@ -396,7 +405,19 @@
     }
     if (!$ui.leftVisible) ui.update((state) => ({ ...state, leftVisible: true }));
     sidebarSearchOpen = false;
+    sshSidebarOpen.set(false);
     dbSidebarOpen.set(true);
+  }
+
+  function toggleSshSidebar() {
+    if (sidebarSshOpen) {
+      sshSidebarOpen.set(false);
+      return;
+    }
+    if (!$ui.leftVisible) ui.update((state) => ({ ...state, leftVisible: true }));
+    sidebarSearchOpen = false;
+    dbSidebarOpen.set(false);
+    sshSidebarOpen.set(true);
   }
   const canSaveFile = $derived(getActiveFilePath($ui) != null);
   const isSplit = $derived(!!$ui.split);
@@ -895,7 +916,8 @@
       else if (compareTreeVisible) {
         if (focusedCommitOid) refreshCommitDiff(focusedCommitOid);
         else refreshCompare();
-      } else await refreshTree();
+      } else if (sidebarSshOpen) await refreshRemoteTree();
+      else await refreshTree();
     } catch (e) {
       reportToastError(onToast, e);
     } finally {
@@ -922,6 +944,10 @@
   }
 
   function revealInTree(path: string) {
+    if (isRemoteTab(path)) {
+      sshSidebarOpen.set(true);
+      return;
+    }
     fileTree?.revealPath(path);
   }
 
@@ -989,6 +1015,13 @@
       if (message) return [{ label: message, last: true }];
       const filePath = diffTabFilePath(path);
       return filePath ? pathCrumbs(filePath) : [{ label: 'Diff', last: true }];
+    }
+    if (isRemoteTab(path)) {
+      const ref = remoteTabRef(path);
+      const conn = $sshConnections.find((item) => item.id === ref?.connectionId)?.name?.trim();
+      const parts = (ref?.relPath ?? path).split('/').filter(Boolean);
+      const labels = [conn || ref?.connectionId || path, ...parts];
+      return labels.map((label, i) => ({ label, last: i === labels.length - 1 }));
     }
     return pathCrumbs(path);
   });
@@ -1732,6 +1765,19 @@
               <Database size={14} />
             </button>
           {/if}
+          {#if isDesktop() && $sshConnections.length}
+            <button
+              class="file-rail-btn"
+              class:active={sidebarSshOpen}
+              type="button"
+              title={$t('shell.nav.connections')}
+              aria-label={$t('shell.nav.connections')}
+              aria-pressed={sidebarSshOpen}
+              onclick={toggleSshSidebar}
+            >
+              <Server size={14} />
+            </button>
+          {/if}
         </nav>
         <div class="file-main">
           {#if sidebarSearchOpen || ($productChrome && $workspaceMode === 'cloud' && $cloudProjectId)}
@@ -1749,7 +1795,7 @@
           {/if}
           <div class="scroll tree-stack">
             {#if $conflictMode}
-              <div class="tree-layer stacked" class:off={sidebarSearchOpen || sidebarDbOpen}>
+              <div class="tree-layer stacked" class:off={sidebarSearchOpen || sidebarDbOpen || sidebarSshOpen}>
                 <MergeConflictFileTree
                   bind:this={mergeTree}
                   {onToast}
@@ -1758,7 +1804,7 @@
               </div>
             {:else}
               {#if compareTreeMounted}
-                <div class="tree-layer stacked" class:off={!compareTreeVisible || sidebarSearchOpen || sidebarDbOpen}>
+                <div class="tree-layer stacked" class:off={!compareTreeVisible || sidebarSearchOpen || sidebarDbOpen || sidebarSshOpen}>
                   <CompareFileTree
                     bind:this={compareTree}
                     oid={focusedCommitOid}
@@ -1767,7 +1813,7 @@
                   />
                 </div>
               {/if}
-              <div class="tree-layer stacked" class:off={compareTreeVisible || sidebarSearchOpen || sidebarDbOpen}>
+              <div class="tree-layer stacked" class:off={compareTreeVisible || sidebarSearchOpen || sidebarDbOpen || sidebarSshOpen}>
                 <FileTree
                   bind:this={fileTree}
                   nodes={$treeStore}
@@ -1783,8 +1829,13 @@
               <SidebarSearch bind:this={sidebarSearch} onOpen={openPath} />
             </div>
             {#if isDesktop() && $dbConnections.length}
-              <div class="tree-layer stacked db-layer" class:off={!sidebarDbOpen || sidebarSearchOpen}>
+              <div class="tree-layer stacked db-layer" class:off={!sidebarDbOpen || sidebarSearchOpen || sidebarSshOpen}>
                 <DatabaseSidebar activeConnectionId={activeDbConnectionId} />
+              </div>
+            {/if}
+            {#if isDesktop() && $sshConnections.length}
+              <div class="tree-layer stacked db-layer" class:off={!sidebarSshOpen || sidebarSearchOpen}>
+                <RemoteFileTree {onToast} />
               </div>
             {/if}
           </div>
@@ -1938,6 +1989,34 @@
     </label>
   </nav>
 </div>
+
+<Dialog
+  open={$sshHostPrompt != null}
+  title={$sshHostPrompt?.changed ? $t('modules.ssh.hostKeyChangedTitle') : $t('modules.ssh.hostKeyTitle')}
+  onClose={() => settleSshHostTrust(false)}
+>
+  {#if $sshHostPrompt}
+    <p>
+      {$sshHostPrompt.changed
+        ? $t('modules.ssh.hostKeyChangedBody', {
+            host: $sshHostPrompt.host,
+            port: $sshHostPrompt.port,
+            fingerprint: $sshHostPrompt.fingerprint,
+          })
+        : $t('modules.ssh.hostKeyBody', {
+            host: $sshHostPrompt.host,
+            port: $sshHostPrompt.port,
+            fingerprint: $sshHostPrompt.fingerprint,
+          })}
+    </p>
+    <div class="dialog-actions">
+      <button class="btn btn-ghost" type="button" onclick={() => settleSshHostTrust(false)}>{$t('shell.action.cancel')}</button>
+      {#if !$sshHostPrompt.changed}
+        <button class="btn" type="button" onclick={() => settleSshHostTrust(true)}>{$t('modules.ssh.hostKeyAccept')}</button>
+      {/if}
+    </div>
+  {/if}
+</Dialog>
 
 <Dialog
   open={cloudNameOpen}

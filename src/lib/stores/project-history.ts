@@ -74,6 +74,8 @@ export async function activateProjectHistory(projectKey: string): Promise<void> 
   await loadAutomationPrefs(projectKey);
   const { loadDbConnections } = await import('../db/connections');
   await loadDbConnections(projectKey);
+  const { loadSshConnections } = await import('../ssh/connections');
+  await loadSshConnections(projectKey);
   const { clearAllAiComplete } = await import('../editor/ai-complete-session');
   clearAllAiComplete();
   const { loadAutocompletePrefs } = await import('../editor/ai-complete-prefs');
@@ -121,6 +123,8 @@ export function deactivateProjectHistory(): void {
   void import('../php/prefs').then((m) => m.resetFrameworkPrefs());
   void import('../automation/prefs').then((m) => m.resetAutomationPrefs());
   void import('../db/connections').then((m) => m.resetDbConnections());
+  void import('../ssh/connections').then((m) => m.resetSshConnections());
+  void import('../ssh/tree').then((m) => m.resetRemoteTree());
   void import('../editor/ai-complete-prefs').then((m) => m.resetAutocompletePrefs());
   void import('../editor/editor-prefs').then((m) => m.resetEditorPrefs());
   void import('../editor/ai-complete-session').then((m) => m.clearAllAiComplete());

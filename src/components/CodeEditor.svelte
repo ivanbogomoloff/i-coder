@@ -77,6 +77,7 @@ import { frameworkPrefs } from '../lib/php/prefs';
   import { fsStore } from '../lib/fs/store';
   import { toAbsolutePath, workspaceRootOf } from '../lib/fs/preview';
   import { isDesktop } from '../lib/platform/detect';
+  import { connectionUploadLeaves } from '../lib/ssh/menu';
   import { lspExtensionsFor, lspRevision, hasLspSession, isLspActiveFor } from '../lib/lsp/session';
   import { formatViaLsp, formattingAvailable } from '../lib/lsp/format';
   import { removeUnusedPhpImports } from '../lib/lsp/php-imports';
@@ -154,7 +155,7 @@ import { frameworkPrefs } from '../lib/php/prefs';
   }
 
   function gitGutterFor(filePath: string) {
-    const on = get(hasGitStore) && get(editorPrefs).gitGutter;
+    const on = get(hasGitStore) && get(editorPrefs).gitGutter && !filePath.startsWith('__remote__:');
     appliedGitGutter = on;
     return on ? gitGutterExtension(filePath) : [];
   }
@@ -871,6 +872,23 @@ import { frameworkPrefs } from '../lib/php/prefs';
       onclick: () => void onCopyFileName(),
     });
     items.push({ kind: 'submenu', id: 'copy-menu', label: $t('editor.copyMenu'), icon: Copy, items: copyItems });
+    if (isDesktop() && path && !path.startsWith('__remote__:')) {
+      const uploadItems = connectionUploadLeaves(
+        path,
+        (message) => onToast?.(message),
+        (err) => {
+          if (onToast) reportToastError(onToast, err);
+        },
+      );
+      if (uploadItems.length) {
+        items.push({
+          kind: 'submenu',
+          id: 'connections',
+          label: $t('editor.connections'),
+          items: uploadItems,
+        });
+      }
+    }
     const refactorItems: MenuLeaf[] = [];
     if (path && formattingAvailable(path)) {
       refactorItems.push({
@@ -1064,7 +1082,7 @@ import { frameworkPrefs } from '../lib/php/prefs';
           closeBrackets(),
           bracketMatching(),
           ...aiAutocompleteExtensions(filePath, pane),
-          lspCompartment.of(lspExtensionsFor(filePath)),
+          lspCompartment.of(filePath.startsWith('__remote__:') ? [] : lspExtensionsFor(filePath)),
           jsonLintCompartment.of(jsonKeyLintFor(filePath)),
           conflictCompartment.of(get(conflictMode) ? conflictExtension() : []),
           EditorState.languageData.of(() => [

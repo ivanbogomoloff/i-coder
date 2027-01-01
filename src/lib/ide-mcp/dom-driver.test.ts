@@ -31,4 +31,18 @@ describe('dom-driver', () => {
     await clickDom({ selector: '#save' });
     expect(clicked).toBe(true);
   });
+
+  it('opens a hover submenu before clicking the parent item', async () => {
+    document.body.innerHTML = `
+      <div class="ctx-subwrap">
+        <button id="connections" role="menuitem" aria-haspopup="menu">Соединения</button>
+      </div>
+    `;
+    let entered = false;
+    document.querySelector('.ctx-subwrap')?.addEventListener('mouseenter', () => {
+      entered = true;
+    });
+    await clickDom({ selector: '#connections' });
+    expect(entered).toBe(true);
+  });
 });

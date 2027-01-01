@@ -793,10 +793,10 @@ const FINISH_NUDGE_PLAN_RU =
   'Это последний шаг. Прекрати исследование — не вызывай search_code, read_file и list_directory. Либо сразу выдай полный markdown-план и заверши <done />, либо выдай <plan_questions> с 2–4 уточняющими вопросами <question> и заверши <done />. Не выдумывай чеклист, если выбор всё ещё неоднозначен. Не задавай вопросы свободным markdown.';
 
 const FINISH_NUDGE_AGENT_EN =
-  'This is the last step. Do not emit further tool tags. Give a short report of the result and end with <done />.';
+  'This is the last step: the step limit for this run has been reached. Do not continue the work: the limit is exhausted. Give a short report of the result and end with <done />. In the user-facing report, say that this was the last step because the step limit was reached, and that is why the work stopped. Do not say that tool tags are forbidden.';
 
 const FINISH_NUDGE_AGENT_RU =
-  'Это последний шаг. Не вызывай новые tool-теги. Кратко отчитайся о результате и заверши <done />.';
+  'Это последний шаг: достигнут лимит шагов этого прогона. Дальше работу не продолжай: лимит исчерпан. Кратко отчитайся о результате и заверши <done />. В отчёте пользователю напиши, что это был последний шаг из-за лимита шагов и поэтому работа остановлена. Не пиши, что tool-теги запрещены.';
 
 const COMMAND_RUNNING_DONE_EN =
   'The command is still running. Do not emit <done />. Tell the user you are waiting, then emit <poll_command/>.';

@@ -68,6 +68,8 @@
   import { convertPostmanToHttp } from '../lib/http-client/postman-import';
   import { fsStore, getWorkspace } from '../lib/fs/store';
   import { isDesktop } from '../lib/platform/detect';
+  import { isRemoteTab, remoteTabBaseName, remoteTabRef } from '../lib/ssh/tab';
+  import { connectionNameOf, connectionUploadLeaves } from '../lib/ssh/menu';
   import {
     externalPreviewKind,
     isBinaryMediaPath,
@@ -460,6 +462,7 @@
     if (viz) return $t('editor.tab.viz', { name: viz.split('/').pop() ?? viz });
     const sel = vizSelTabRange(path);
     if (sel) return $t('editor.tab.vizSel', { name: sel.path.split('/').pop() ?? sel.path });
+    if (isRemoteTab(path)) return remoteTabBaseName(path);
     return path.split('/').pop() ?? path;
   }
 
@@ -773,6 +776,24 @@
       disabled: !menuTabPath || menuIsVirtual,
       onclick: onReveal,
     },
+    ...(() => {
+      const filePath = filePathOfTab(menuTabPath);
+      if (!isDesktop() || !filePath || isRemoteTab(filePath)) return [];
+      const uploadItems = connectionUploadLeaves(
+        filePath,
+        (message) => onToast(message),
+        (err) => reportToastError(onToast, err),
+      );
+      if (!uploadItems.length) return [];
+      return [
+        {
+          kind: 'submenu' as const,
+          id: 'connections',
+          label: $t('editor.connections'),
+          items: uploadItems,
+        },
+      ];
+    })(),
   ]);
 
   const toolsMenuItems = $derived.by((): MenuItem[] => {
@@ -940,6 +961,7 @@
         <button
           class="tab"
           data-tab={path}
+          title={isRemoteTab(path) ? $t('editor.tab.remote', { name: remoteTabBaseName(path), connection: connectionNameOf(remoteTabRef(path)?.connectionId ?? '') }) : undefined}
           class:git-added={gitKind === 'added'}
           class:git-modified={gitKind === 'modified'}
           class:git-deleted={gitKind === 'deleted'}

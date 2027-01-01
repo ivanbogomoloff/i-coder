@@ -36,6 +36,18 @@ import {
   setPanel,
   settingsOpen,
 } from './ide-driver';
+import {
+  sshConnectionsDelete,
+  sshConnectionsList,
+  sshConnectionsUpsert,
+  sshHostTrust,
+  sshMockReadFs,
+  sshMockSeedFs,
+  sshRemoteCreate,
+  sshRemoteDelete,
+  sshSidebar,
+  sshTree,
+} from './ssh-driver';
 import { fsReady, workspaceBusy } from '../fs/store';
 import { sessionRunOf, activeSessionId } from '../stores/chat-sessions';
 import { get } from 'svelte/store';
@@ -74,6 +86,26 @@ export async function dispatchIdeMcp(method: string, params: unknown): Promise<u
       return setPanel(params);
     case 'ide_settings_open':
       return settingsOpen(params);
+    case 'ide_ssh_connections_list':
+      return sshConnectionsList();
+    case 'ide_ssh_connections_upsert':
+      return sshConnectionsUpsert(params);
+    case 'ide_ssh_connections_delete':
+      return sshConnectionsDelete(params);
+    case 'ide_ssh_sidebar':
+      return sshSidebar(params);
+    case 'ide_ssh_tree':
+      return sshTree();
+    case 'ide_ssh_host_trust':
+      return sshHostTrust(params);
+    case 'ide_ssh_remote_create':
+      return sshRemoteCreate(params);
+    case 'ide_ssh_remote_delete':
+      return sshRemoteDelete(params);
+    case 'ide_ssh_mock_seed':
+      return sshMockSeedFs(params);
+    case 'ide_ssh_mock_read':
+      return sshMockReadFs(params);
     case 'ide_models_list':
       return modelsList();
     case 'ide_models_upsert':

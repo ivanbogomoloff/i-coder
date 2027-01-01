@@ -147,6 +147,13 @@ export async function clickDom(opts: {
   if (right) {
     fire(el, 'contextmenu', { button: 2 });
   } else {
+    if (el.getAttribute('aria-haspopup') === 'menu') {
+      const wrap = el.closest('.ctx-subwrap') ?? el;
+      fire(wrap, 'pointerenter');
+      fire(wrap, 'mouseenter');
+      fire(wrap, 'mouseover');
+      await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
+    }
     fire(el, 'click', { button: 0 });
     if (opts.double) fire(el, 'dblclick', { button: 0 });
   }

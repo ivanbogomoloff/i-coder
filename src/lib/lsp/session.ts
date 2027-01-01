@@ -130,7 +130,7 @@ export function activeLspProjectRoot(): string | null {
 }
 
 function sessionFor(path: string | null | undefined): { session: Session; uri: string; languageId: string } | null {
-  if (!path || !project) return null;
+  if (!path || !project || path.startsWith('__remote__:')) return null;
   const uri = uriForPath(path);
   if (!uri) return null;
   const laravel = sessions.get(LARAVEL_LANG);
@@ -157,6 +157,7 @@ export function lspClientForPath(path: string | null | undefined): { client: LSP
 
 /** True when an LSP server is ready for the file's language. Used to switch completion sources. */
 export function isLspActiveFor(path: string | null | undefined): boolean {
+  if (path?.startsWith('__remote__:')) return false;
   return sessionFor(path) != null;
 }
 

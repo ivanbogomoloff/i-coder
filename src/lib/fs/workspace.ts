@@ -12,7 +12,7 @@ export interface FsNode {
   ignored?: boolean;
 }
 
-export type FsBackendKind = 'fsa' | 'native' | 'idb';
+export type FsBackendKind = 'fsa' | 'native' | 'idb' | 'sftp';
 
 /** Shared workspace surface for the browser folder, the Tauri folder, and the cloud IDB copy. */
 export interface ProjectFs {

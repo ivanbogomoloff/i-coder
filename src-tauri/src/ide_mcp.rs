@@ -526,7 +526,7 @@ fn tool_timeout(name: &str, arguments: &Value) -> Duration {
         return Duration::from_millis(ms.max(1));
     }
     match name {
-        "ide_chat_send" | "ide_chat_wait_idle" | "ui_wait_for" => Duration::from_secs(120),
+        "ide_chat_send" | "ide_chat_wait_idle" | "ui_wait_for" | "ide_ssh_sidebar" => Duration::from_secs(120),
         _ => DEFAULT_RPC_TIMEOUT,
     }
 }
@@ -801,7 +801,17 @@ fn tool_catalog() -> Vec<Value> {
         tool("ide_create_project", "Create a project. kind=memory|local. path is required for local.", json!({"type":"object","properties":{"kind":{"type":"string"},"path":{"type":"string"},"name":{"type":"string"}}})),
         tool("ide_open_project", "Open a local folder by absolute path.", json!({"type":"object","properties":{"path":{"type":"string"}},"required":["path"]})),
         tool("ide_set_panel", "Collapse or expand left, center, or right panel.", json!({"type":"object","properties":{"panel":{"type":"string"},"collapsed":{"type":"boolean"}},"required":["panel","collapsed"]})),
-        tool("ide_settings_open", "Open the settings tab.", json!({"type":"object","properties":{"section":{"type":"string"}}})),
+        tool("ide_settings_open", "Open the settings tab.", json!({"type":"object","properties":{"section":{"type":"string"},"subsection":{"type":"string"},"projectSection":{"type":"string"}}})),
+        tool("ide_ssh_connections_list", "List saved SSH/SFTP connections for the open project.", json!({"type":"object","properties":{}})),
+        tool("ide_ssh_connections_upsert", "Create or update an SSH/SFTP connection.", json!({"type":"object","properties":{"connection":{"type":"object"}},"required":["connection"]})),
+        tool("ide_ssh_connections_delete", "Delete an SSH/SFTP connection by id.", json!({"type":"object","properties":{"id":{"type":"string"}},"required":["id"]})),
+        tool("ide_ssh_sidebar", "Open or close the remote connections tree.", json!({"type":"object","properties":{"open":{"type":"boolean"},"connectionId":{"type":"string"}}})),
+        tool("ide_ssh_tree", "Read the current remote file tree.", json!({"type":"object","properties":{}})),
+        tool("ide_ssh_host_trust", "Accept or reject the pending SSH host key prompt.", json!({"type":"object","properties":{"accept":{"type":"boolean"}},"required":["accept"]})),
+        tool("ide_ssh_remote_create", "Create a remote file or directory.", json!({"type":"object","properties":{"connectionId":{"type":"string"},"path":{"type":"string"},"kind":{"type":"string"},"content":{"type":"string"}},"required":["path"]})),
+        tool("ide_ssh_remote_delete", "Delete a remote file or directory.", json!({"type":"object","properties":{"connectionId":{"type":"string"},"path":{"type":"string"}},"required":["path"]})),
+        tool("ide_ssh_mock_seed", "Seed the in-memory SSH mock filesystem.", json!({"type":"object","properties":{"reset":{"type":"boolean"},"host":{"type":"string"},"port":{"type":"number"},"remoteRoot":{"type":"string"},"fingerprint":{"type":"string"},"files":{"type":"array"}}})),
+        tool("ide_ssh_mock_read", "Read a file from the in-memory SSH mock filesystem.", json!({"type":"object","properties":{"host":{"type":"string"},"port":{"type":"number"},"remoteRoot":{"type":"string"},"relPath":{"type":"string"},"path":{"type":"string"}},"required":["host"]})),
         tool("ide_models_list", "List configured AI models.", json!({"type":"object","properties":{}})),
         tool("ide_models_upsert", "Create or update an AI model.", json!({"type":"object","properties":{"model":{"type":"object"}},"required":["model"]})),
         tool("ide_models_delete", "Delete an AI model by id.", json!({"type":"object","properties":{"id":{"type":"string"}},"required":["id"]})),

@@ -65,6 +65,7 @@ import {
 } from './preview-tab';
 import { isBrowserTab, browserTabId, browserTabSessionId, BROWSER_TAB } from '../browser/tab';
 import { dbTabConnectionId, isDbTab, isDdlTab } from '../db/tab';
+import { isRemoteTab, remoteTabRef } from '../ssh/tab';
 import { clearAiCompleteTab, clearAllAiComplete, collapseAiCompleteTo } from '../editor/ai-complete-session';
 import {
   clearAllPasteMedia,
@@ -145,6 +146,9 @@ export type SettingsSection = 'appearance' | 'code' | 'models' | 'project' | 'ot
 
 /** Active section inside the settings panel (Melt tabs value). */
 export const settingsSection = writable<SettingsSection>('appearance');
+
+/** Project subsection to open with the settings tab, e.g. connections. */
+export const settingsProjectSection = writable<string | null>(null);
 
 /** Bumped when settings open so the panel can take keyboard focus. */
 export const settingsFocusEpoch = writable(0);
@@ -233,13 +237,11 @@ export function openFolderSearchTab(path: string) {
 export async function ensureOpenFile(path: string): Promise<boolean> {
   if (!path || isVirtualTab(path) || isDiffTab(path) || isBinaryMediaPath(path)) return false;
   if (get(openFiles).some((file) => file.path === path)) return true;
-  const fs = getWorkspace();
-  if (!fs) return false;
   try {
-    const loaded = await readOpenText(fs, path);
+    const loaded = await readTabText(path);
     if (!get(openFiles).some((file) => file.path === path)) {
       openFiles.update((files) => [...files, { path, ...loaded, dirty: false }]);
-      scheduleIndexFile(path, loaded.content);
+      if (!isRemoteTab(path)) scheduleIndexFile(path, loaded.content);
     }
     return true;
   } catch {
@@ -656,8 +658,9 @@ export function removeLegacyPlanTab() {
   });
 }
 
-export function openSettingsTab(section: SettingsSection = 'appearance') {
+export function openSettingsTab(section: SettingsSection = 'appearance', projectSection?: string) {
   settingsSection.set(section);
+  settingsProjectSection.set(section === 'project' && projectSection ? projectSection : null);
   openMainVirtual(SETTINGS_TAB);
   settingsFocusEpoch.update((n) => n + 1);
 }
@@ -813,6 +816,22 @@ export async function openFromSystemClipboard(destDir = ''): Promise<boolean> {
 }
 
 export async function openFileTab(path: string) {
+  if (isRemoteTab(path)) {
+    const rel = remoteTabRef(path)?.relPath ?? path;
+    if (isBinaryMediaPath(rel)) throw new Error(tr('modules.ssh.binaryRemote'));
+    const existingRemote = get(openFiles).find((f) => f.path === path);
+    const remotePane = focusedPaneId();
+    if (existingRemote) {
+      ui.update((u) => addTabToPane(u, remotePane, path));
+      markTabReveal(remotePane, path);
+      return;
+    }
+    const loaded = await readTabText(path);
+    openFiles.update((files) => [...files, { path, ...loaded, dirty: false }]);
+    ui.update((u) => addTabToPane(u, remotePane, path));
+    markTabReveal(remotePane, path);
+    return;
+  }
   if (isPasteTab(path)) {
     if (isBinaryMediaPath(path)) {
       await openMediaTab(path);
@@ -881,6 +900,7 @@ export async function restoreOpenTabs(): Promise<void> {
       const aux = auxFileTabPath(path);
       const target = folderTabPath(path) ?? aux ?? path;
       if (isVirtualTab(path) && !isFolderTab(path) && !aux) continue;
+      if (isRemoteTab(path) || isRemoteTab(target)) continue;
       await ensureTreeAncestors(target).catch(() => undefined);
     }
   })();
@@ -927,6 +947,20 @@ export async function restoreOpenTabs(): Promise<void> {
     }
     if (seenFile.has(path)) continue;
     seenFile.add(path);
+    if (isRemoteTab(path)) {
+      const rel = remoteTabRef(path)?.relPath ?? path;
+      if (isBinaryMediaPath(rel)) {
+        missing.add(path);
+        continue;
+      }
+      try {
+        const text = await readTabText(path);
+        loaded.push({ path, ...text, dirty: false });
+      } catch {
+        missing.add(path);
+      }
+      continue;
+    }
     if (isBinaryMediaPath(path)) {
       try {
         if (await fs.exists(path)) mediaKept.add(path);
@@ -946,7 +980,9 @@ export async function restoreOpenTabs(): Promise<void> {
 
   openFiles.set(loaded);
   clearIndex();
-  for (const f of loaded) scheduleIndexFile(f.path, f.content);
+  for (const f of loaded) {
+    if (!isRemoteTab(f.path)) scheduleIndexFile(f.path, f.content);
+  }
 
   const loadedSet = new Set(loaded.map((f) => f.path));
 
@@ -1013,10 +1049,12 @@ export function updateFileContent(path: string, content: string) {
   openFiles.update((files) =>
     files.map((f) => (f.path === path ? { ...f, content, dirty: true } : f)),
   );
-  scheduleIndexFile(path, content);
-  void import('../search/project-search').then((m) => m.upsertProjectSearchFile(path, content));
-  void import('./recent-files').then((m) => m.noteFileEdited(path));
-  void import('../git/merge/conflict-store').then((m) => m.scheduleConflictRefresh(path, content));
+  if (!isRemoteTab(path)) {
+    scheduleIndexFile(path, content);
+    void import('../search/project-search').then((m) => m.upsertProjectSearchFile(path, content));
+    void import('./recent-files').then((m) => m.noteFileEdited(path));
+    void import('../git/merge/conflict-store').then((m) => m.scheduleConflictRefresh(path, content));
+  }
 }
 
 /** Update an open tab from an external write (agent); no-op if tab is not open. */
@@ -1025,6 +1063,7 @@ export function updateFileContent(path: string, content: string) {
  * so the per-write embedding request is skipped here.
  */
 async function afterPersistedWrite(path: string, content: string, deferIndex = false) {
+  if (isRemoteTab(path)) return;
   const { refreshAfterPersistedFile } = await import('./store');
   await refreshAfterPersistedFile(path);
   const m = await import('../search/project-search');
@@ -1058,8 +1097,35 @@ export function setOpenFileContent(
   void afterPersistedWrite(path, text, deferIndex);
 }
 
+export async function readEditorFile(path: string): Promise<Pick<OpenFile, 'content' | 'encoding' | 'eol'>> {
+  return readTabText(path);
+}
+
+async function readTabText(path: string): Promise<Pick<OpenFile, 'content' | 'encoding' | 'eol'>> {
+  const remote = remoteTabRef(path);
+  if (remote) {
+    const { remoteFsFor } = await import('../ssh/remote-fs');
+    return readOpenText(remoteFsFor(remote.connectionId), remote.relPath);
+  }
+  const fs = getWorkspace();
+  if (!fs) throw new Error(tr('lib.fs.projectNotOpen'));
+  return readOpenText(fs, path);
+}
+
+async function writeTabText(path: string, file: OpenFile, create: boolean): Promise<void> {
+  const remote = remoteTabRef(path);
+  if (remote) {
+    const { remoteFsFor } = await import('../ssh/remote-fs');
+    await writeOpenText(remoteFsFor(remote.connectionId), remote.relPath, file, create);
+    return;
+  }
+  const fs = getWorkspace();
+  if (!fs) throw new Error(tr('lib.fs.projectNotOpen'));
+  await writeOpenText(fs, path, file, create);
+}
+
 async function readOpenText(
-  fs: AnyWorkspaceFs,
+  fs: AnyWorkspaceFs | import('../ssh/remote-fs').RemoteSftpFs,
   path: string,
 ): Promise<Pick<OpenFile, 'content' | 'encoding' | 'eol'>> {
   if (fs.readBytes) {
@@ -1070,7 +1136,12 @@ async function readOpenText(
   return { content: normalizeLineEndings(raw), encoding: 'utf-8', eol: detectLineEnding(raw) };
 }
 
-async function writeOpenText(fs: AnyWorkspaceFs, path: string, file: OpenFile, create: boolean): Promise<void> {
+async function writeOpenText(
+  fs: AnyWorkspaceFs | import('../ssh/remote-fs').RemoteSftpFs,
+  path: string,
+  file: OpenFile,
+  create: boolean,
+): Promise<void> {
   const encoding = file.encoding ?? 'utf-8';
   const eol = file.eol ?? 'lf';
   if (fs.writeBytes) {
@@ -1093,9 +1164,7 @@ export function setFileEncoding(path: string, encoding: FileEncoding) {
 /** Re-read an open tab from disk after an external write. */
 export async function syncOpenFileFromDisk(path: string) {
   if (!get(openFiles).some((f) => f.path === path)) return;
-  const fs = getWorkspace();
-  if (!fs) return;
-  const loaded = await readOpenText(fs, path);
+  const loaded = await readTabText(path);
   setOpenFileContent(path, loaded.content, { encoding: loaded.encoding, eol: loaded.eol });
 }
 
@@ -1108,9 +1177,8 @@ export async function reloadCleanFileFromDisk(path: string): Promise<boolean> {
   if (isPasteTab(path)) return false;
   const current = get(openFiles).find((file) => file.path === path);
   if (!current || current.dirty) return false;
-  const fs = getWorkspace();
-  if (!fs) return false;
-  const loaded = await readOpenText(fs, path);
+  if (!isRemoteTab(path) && !getWorkspace()) return false;
+  const loaded = await readTabText(path);
   const latest = get(openFiles).find((file) => file.path === path);
   if (!latest || latest.dirty || isPasteTab(path)) return false;
   if (latest.content === loaded.content && latest.encoding === loaded.encoding && latest.eol === loaded.eol) {
@@ -1122,6 +1190,11 @@ export async function reloadCleanFileFromDisk(path: string): Promise<boolean> {
 
 export async function saveFile(path: string) {
   const file = get(openFiles).find((f) => f.path === path);
+  if (file && isRemoteTab(path)) {
+    await writeTabText(path, file, false);
+    openFiles.update((files) => files.map((f) => (f.path === path ? { ...f, dirty: false } : f)));
+    return;
+  }
   const fs = getWorkspace();
   if (file && fs) {
     await writeOpenText(fs, path, file, false);
@@ -1208,6 +1281,10 @@ async function saveImageEdit(path: string): Promise<boolean> {
 
 export async function saveEditorFile(path: string | null = getActiveFilePath()): Promise<boolean> {
   if (!path) return false;
+  if (isRemoteTab(path)) {
+    await saveFile(path);
+    return true;
+  }
   const fs = getWorkspace();
   if (!fs) return false;
   if (isPasteTab(path)) {
@@ -1324,7 +1401,7 @@ export function closeOtherFileTabs(path: string, pane?: EditorPaneId) {
     clearAllImageEdits();
   }
   clearIndex();
-  if (kept) scheduleIndexFile(kept.path, kept.content);
+  if (kept && !isRemoteTab(kept.path)) scheduleIndexFile(kept.path, kept.content);
   const keepPathForIndex = kept?.path;
   void import('../treesitter/service').then((m) => {
     for (const filePath of before) {

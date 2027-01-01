@@ -14,6 +14,7 @@ mod mcp;
 mod navigation;
 mod search;
 mod skills;
+mod ssh;
 mod terminal;
 mod web_search;
 
@@ -309,6 +310,7 @@ pub fn run() {
         .manage(ide_mcp::IdeMcpState::new())
         .manage(terminal::TerminalState::default())
         .manage(db::DbState::new())
+        .manage(ssh::SshState::new())
         .setup(|app| {
             #[cfg(target_os = "macos")]
             install_edit_menu(app)?;
@@ -409,6 +411,19 @@ pub fn run() {
             db::db_apply_changes,
             db::db_exec,
             db::db_close,
+            ssh::ssh_test,
+            ssh::ssh_connect,
+            ssh::ssh_list,
+            ssh::ssh_read,
+            ssh::ssh_write,
+            ssh::ssh_stat,
+            ssh::ssh_mkdir,
+            ssh::ssh_rename,
+            ssh::ssh_remove,
+            ssh::ssh_close,
+            ssh::ssh_mock_reset,
+            ssh::ssh_mock_seed,
+            ssh::ssh_mock_read,
             codex_oauth::codex_oauth_status,
             codex_oauth::codex_oauth_login,
             codex_oauth::codex_oauth_ensure
@@ -422,6 +437,7 @@ pub fn run() {
                 ide_mcp::shutdown(app);
                 terminal::shutdown_all(app);
                 db::shutdown_all(app);
+                ssh::shutdown_all(app);
                 agent_browser::shutdown();
                 codex_oauth::shutdown_all();
             }

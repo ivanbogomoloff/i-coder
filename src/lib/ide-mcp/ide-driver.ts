@@ -6,11 +6,14 @@ import {
   openFileTab,
   openFiles,
   openSettingsTab,
+  readEditorFile,
   saveEditorFile,
   setOpenFileContent,
   updateFileContent,
   type SettingsSection,
 } from '../fs/editor';
+import { isRemoteTab } from '../ssh/tab';
+import { sshState } from './ssh-driver';
 import { createFsFile } from '../fs/clipboard';
 import {
   createMemoryProject,
@@ -133,7 +136,9 @@ export async function getIdeState() {
       dirty: file.dirty,
       encoding: file.encoding,
       eol: file.eol,
+      remote: isRemoteTab(file.path),
     })),
+    ssh: sshState(),
     chat: sessionId
       ? {
           id: sessionId,
@@ -186,9 +191,11 @@ export function setPanel(params: unknown) {
 }
 
 export function settingsOpen(params: unknown) {
-  const section = str(asRecord(params), 'section') as SettingsSection;
+  const p = asRecord(params);
+  const section = str(p, 'section') as SettingsSection;
   const allowed: SettingsSection[] = ['appearance', 'code', 'models', 'project', 'other'];
-  openSettingsTab(allowed.includes(section) ? section : 'appearance');
+  const subsection = str(p, 'subsection') || str(p, 'projectSection');
+  openSettingsTab(allowed.includes(section) ? section : 'appearance', subsection || undefined);
   return { ok: true };
 }
 
@@ -285,6 +292,10 @@ export async function fileRead(params: unknown) {
   if (!path) throw new Error('нужен path');
   const open = get(openFiles).find((file) => file.path === path);
   if (open) return { path, content: open.content, dirty: open.dirty };
+  if (isRemoteTab(path)) {
+    const loaded = await readEditorFile(path);
+    return { path, content: loaded.content, dirty: false };
+  }
   const fs = getWorkspace();
   if (!fs) throw new Error('проект не открыт');
   return { path, content: await fs.readFile(path), dirty: false };
