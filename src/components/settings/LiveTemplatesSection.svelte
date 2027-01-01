@@ -262,6 +262,12 @@
     gap: 0.4rem;
   }
 
+  @container settings-panel (max-width: 720px) {
+    .live-layout {
+      grid-template-columns: 1fr;
+    }
+  }
+
   @media (max-width: 720px) {
     .live-layout {
       grid-template-columns: 1fr;

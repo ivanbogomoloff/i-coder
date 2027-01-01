@@ -19,9 +19,11 @@
     formatHistoryFromGroups,
     groupMessagesForDisplay,
     isFinalAssistantMessage,
+    isInternalToolMessage,
     isRetryableUserTurn,
     type DisplayGroup,
   } from '../lib/agent/chat-groups';
+  import { isAppliedCommandContent, loopRefusedAction } from '../lib/agent/loop-feedback';
   import { buildAnswerDisplayItems, type AnswerDisplayItem } from '../lib/agent/answer-display';
   import { agentTurnDiff } from '../lib/agent/agent-review';
   import { openAgentDiff } from '../lib/git/diff-tab';
@@ -590,19 +592,30 @@
     return buildAnswerDisplayItems(turn, (m) => visibleSegments(m.content, !!m.planReply));
   });
 
-  function activityItemsForDisplay(items: AnswerDisplayItem[]): AnswerDisplayItem[] {
+  function activityItemsForDisplay(
+    items: AnswerDisplayItem[],
+    turn: ChatMsg[] = [],
+  ): AnswerDisplayItem[] {
     return items.filter((item) => {
       if (item.kind === 'action' && item.seg.name === 'run_command') {
-        return !commandRejectedBeforeRun(item.result?.content);
+        if (commandRejectedBeforeRun(item.result?.content)) return false;
+        return !loopRefusedAction('run_command', item.seg.path, item.result?.content, turn);
+      }
+      if (item.kind === 'action' && loopRefusedAction(item.seg.name, item.seg.path, item.result?.content, turn)) {
+        return false;
       }
       if (item.kind === 'tool' && item.message.toolName === 'run_command') {
-        return !commandRejectedBeforeRun(item.message.content);
+        if (commandRejectedBeforeRun(item.message.content)) return false;
+        return !loopRefusedAction('run_command', item.message.toolPath, item.message.content, turn);
       }
+      if (item.kind === 'tool' && isInternalToolMessage(item.message)) return false;
       return true;
     });
   }
 
-  const liveGroups = $derived(buildActivityGroups(activityItemsForDisplay(liveActivityItems)));
+  const liveGroups = $derived(
+    buildActivityGroups(activityItemsForDisplay(liveActivityItems, liveTurnMessages)),
+  );
 
   const activityLine = $derived.by(() => {
     if (!busy) return null;
@@ -612,7 +625,7 @@
       return latestActivityStatus(actionsOf(visibleSegments(streaming, false)));
     }
     return latestActivityStatus(
-      activityItemsForDisplay(liveActivityItems).flatMap((item) =>
+      activityItemsForDisplay(liveActivityItems, liveTurnMessages).flatMap((item) =>
         item.kind === 'action' ? [{ name: item.seg.name, path: item.seg.path }] : [],
       ),
     );
@@ -737,15 +750,34 @@
   /** Later poll results belong to the command that is still running. */
   function resolvedCommandResult(result?: ChatMsg): ChatMsg | undefined {
     if (!result) return result;
-    let latest = result;
+    const messages = transcriptMessages();
+    let latest = isAppliedCommandContent(result.content) ? result : undefined;
+    if (!latest) {
+      const start = messages.findIndex((message) => message.id === result.id);
+      for (let i = (start >= 0 ? start : messages.length) - 1; i >= 0; i--) {
+        const message = messages[i];
+        if (message.role !== 'tool') continue;
+        if (message.toolName !== 'run_command' && message.toolName !== 'poll_command') continue;
+        if (!isAppliedCommandContent(message.content)) continue;
+        latest = message;
+        break;
+      }
+    }
+    if (!latest) return result;
     let seen = false;
-    for (const message of transcriptMessages()) {
+    for (const message of messages) {
       if (!seen) {
-        if (message.id === result.id) seen = true;
+        if (message.id === latest.id) seen = true;
         continue;
       }
       if (message.role === 'tool' && message.toolName === 'run_command') return latest;
-      if (message.role === 'tool' && message.toolName === 'poll_command') latest = message;
+      if (
+        message.role === 'tool' &&
+        message.toolName === 'poll_command' &&
+        isAppliedCommandContent(message.content)
+      ) {
+        latest = message;
+      }
     }
     return latest;
   }
@@ -831,6 +863,9 @@
             }
             if (seg.name === 'poll_command') return false;
             if (seg.name === 'run_command' && commandRejectedBeforeRun(block.result?.content)) {
+              return false;
+            }
+            if (loopRefusedAction(seg.name, seg.path, block.result?.content, transcriptMessages())) {
               return false;
             }
             return true;
@@ -985,7 +1020,7 @@
             !keepTurnHistory && isFinalAssistantMessage(m),
           ),
         )}
-        {@const groups = buildActivityGroups(activityItemsForDisplay(items))}
+        {@const groups = buildActivityGroups(activityItemsForDisplay(items, g.messages))}
         {@const textItems = textItemsOf(items)}
         {@const streamText = attachStream
           ? textSegments(answerVisibleSegments(streaming, mode === 'plan', true))
@@ -1231,6 +1266,7 @@
           {@const groups = buildActivityGroups(
             activityItemsForDisplay(
               buildAnswerDisplayItems(messageWithFollowingTools(m), () => segs),
+              messageWithFollowingTools(m),
             ),
           )}
           {@const timeLabel = formatMsgTime(m.createdAt)}
@@ -1308,10 +1344,10 @@
               {/if}
             </div>
           {/if}
-        {:else if m.role === 'tool' && (!liveTurnIds.has(m.id) || errorEndedTurn) && !toolCoveredByAssistantFallback(gi)}
+        {:else if m.role === 'tool' && !isInternalToolMessage(m) && (!liveTurnIds.has(m.id) || errorEndedTurn) && !toolCoveredByAssistantFallback(gi)}
           {@const errorAfter = errorFollowsDisplaySingle(displayGroups, gi) || errorEndedTurn}
           {@const toolGroups = buildActivityGroups(
-            activityItemsForDisplay(buildAnswerDisplayItems([m], () => [])),
+            activityItemsForDisplay(buildAnswerDisplayItems([m], () => []), [m]),
           )}
           {@const hideRejectedCommand =
             m.toolName === 'run_command' && commandRejectedBeforeRun(m.content)}

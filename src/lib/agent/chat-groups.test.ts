@@ -61,6 +61,66 @@ describe('groupMessagesForDisplay', () => {
     ).toBe(true);
   });
 
+  it('keeps the command running when a later loop refuse is stored after the poll', () => {
+    const messages = [
+      msg({ role: 'user', content: 'Install Laravel' }),
+      msg({
+        role: 'assistant',
+        content: '<run_command>laravel new app</run_command>',
+      }),
+      msg({
+        role: 'tool',
+        toolName: 'poll_command',
+        content: '<tool_response>\n  <status>running</status>\n  <exit_code>0</exit_code>\n</tool_response>',
+      }),
+      msg({
+        role: 'tool',
+        toolName: 'loop_refuse',
+        toolPath: 'laravel new app',
+        content: 'Error (poll_command): [SYSTEM WARNING: LOOP DETECTED] stop repeating',
+      }),
+      msg({
+        role: 'assistant',
+        content: 'Готово.\n<done />',
+      }),
+    ];
+
+    const groups = groupMessagesForDisplay(messages);
+    expect(groups.map((g) => g.type)).toEqual(['single', 'answer']);
+    if (groups[1].type === 'answer') {
+      expect(groups[1].unfinished).toBe(true);
+    }
+  });
+
+  it('keeps the command running when an old chat stored the loop refuse as poll_command', () => {
+    const messages = [
+      msg({ role: 'user', content: 'Install Laravel' }),
+      msg({
+        role: 'assistant',
+        content: '<run_command>laravel new app</run_command>',
+      }),
+      msg({
+        role: 'tool',
+        toolName: 'poll_command',
+        content: '<tool_response>\n  <status>running</status>\n  <exit_code>0</exit_code>\n</tool_response>',
+      }),
+      msg({
+        role: 'tool',
+        toolName: 'poll_command',
+        content: 'Error (poll_command): [SYSTEM WARNING: LOOP DETECTED] stop repeating',
+      }),
+      msg({
+        role: 'assistant',
+        content: 'Готово.\n<done />',
+      }),
+    ];
+
+    const groups = groupMessagesForDisplay(messages);
+    if (groups[1].type === 'answer') {
+      expect(groups[1].unfinished).toBe(true);
+    }
+  });
+
   it('keeps a stopped incomplete last turn as one activity card', () => {
     const messages = [
       msg({ role: 'user', content: 'Add about page' }),

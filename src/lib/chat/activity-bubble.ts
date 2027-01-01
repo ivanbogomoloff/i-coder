@@ -2,6 +2,7 @@ import type { ChatMessage } from '../types';
 import type { DisplaySegment } from '../agent/display-segments';
 import { dbQueryText, searchQueryLabel } from '../agent/display-segments';
 import { agentTurnDiff } from '../agent/agent-review';
+import { isLoopModelFeedback } from '../agent/loop-feedback';
 import { parseSearchReplaceHunks } from '../agent/file-protocol/search-replace';
 import { lineChangeCounts } from '../git/line-diff';
 import { unifiedDiff } from '../git/unified-diff';
@@ -117,6 +118,7 @@ export function commandRejectedBeforeRun(content: string | undefined): boolean {
 export function commandOutput(content: string | undefined): string {
   const raw = content?.trim() ?? '';
   if (!raw) return '';
+  if (isLoopModelFeedback(raw)) return '';
   if (!/<tool_response[\s>]/i.test(raw)) return raw;
   const stdout = tagText(raw, 'stdout');
   const stderr = tagText(raw, 'stderr');

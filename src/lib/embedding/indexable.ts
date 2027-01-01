@@ -1,6 +1,11 @@
 import { globToRegExpSource } from '../llm/gitignore';
 import { embedKindForPath } from './languages';
-import { PRESET_DENY_SEGMENTS } from './presets';
+import {
+  PRESET_DENY_FILE_NAMES,
+  PRESET_DENY_FILE_PATHS,
+  PRESET_DENY_PREFIXES,
+  PRESET_DENY_SEGMENTS,
+} from './presets';
 import type { DirIndexRule } from './prefs';
 
 export type DirRules = Record<string, DirIndexRule>;
@@ -46,8 +51,23 @@ function explicitInclude(dir: string, rules: DirRules): boolean | undefined {
   return undefined;
 }
 
+function pathHasDenyPrefix(path: string): boolean {
+  return PRESET_DENY_PREFIXES.some((prefix) => path === prefix || path.startsWith(`${prefix}/`));
+}
+
 function presetDenied(dir: string): boolean {
-  return dir.split('/').filter(Boolean).some((segment) => PRESET_DENY_SEGMENTS.has(segment));
+  if (dir.split('/').filter(Boolean).some((segment) => PRESET_DENY_SEGMENTS.has(segment))) return true;
+  return pathHasDenyPrefix(dir);
+}
+
+function basename(path: string): string {
+  const i = path.lastIndexOf('/');
+  return i >= 0 ? path.slice(i + 1) : path;
+}
+
+/** AI instruction files stay out of the index unless a folder on the path is explicitly included. */
+function presetDeniedFile(path: string): boolean {
+  return PRESET_DENY_FILE_NAMES.has(basename(path)) || PRESET_DENY_FILE_PATHS.has(path);
 }
 
 /** Nearest explicit user rule wins; without one, the preset decides. */
@@ -78,6 +98,8 @@ export function isIndexableFile(path: string, rules: DirRules): boolean {
   if (!embedKindForPath(path)) return false;
   const dir = parentDir(path);
   if (!isIndexableDir(dir, rules)) return false;
+  // Folder include overrides the AI-file preset, same as it overrides a denied folder.
+  if (presetDeniedFile(path) && explicitInclude(dir, rules) !== true) return false;
   for (const d of ancestorsOrSelf(dir)) {
     const globs = rules[d]?.excludeGlobs;
     if (!globs?.length) continue;

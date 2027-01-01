@@ -415,6 +415,50 @@ describe('embedding service: indexing off by default', () => {
   });
 });
 
+describe('embedding service: drop paths that the preset no longer indexes', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    embeddingPrefs.set({ ...OFF_PREFS, embedding: 'yes' });
+  });
+
+  afterEach(async () => {
+    fsStore.set(null);
+    await stopEmbeddingIndex();
+  });
+
+  it('removes AGENTS.md chunks on open and keeps code files', async () => {
+    vi.mocked(listProjectChunks).mockResolvedValueOnce([
+      {
+        id: 'a.ts#0',
+        path: 'a.ts',
+        hash: 'h1',
+        startLine: 1,
+        endLine: 1,
+        text: 'code',
+        dimensions: 2,
+        vector: new Float32Array([1, 0]),
+      },
+      {
+        id: 'AGENTS.md#0',
+        path: 'AGENTS.md',
+        hash: 'h2',
+        startLine: 1,
+        endLine: 2,
+        text: 'rules',
+        dimensions: 2,
+        vector: new Float32Array([0, 1]),
+      },
+    ] as any);
+
+    await onProjectOpened(PROJECT);
+    await settle();
+
+    expect(embeddingChunkCount()).toBe(1);
+    expect(deleteProjectChunkIds).toHaveBeenCalledWith(PROJECT, ['AGENTS.md#0']);
+    expect(removeVectors).toHaveBeenCalledWith(['AGENTS.md#0']);
+  });
+});
+
 describe('embedding service: folder rules on reindex', () => {
   beforeEach(() => {
     vi.clearAllMocks();

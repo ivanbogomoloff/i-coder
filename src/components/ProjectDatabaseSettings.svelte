@@ -296,6 +296,11 @@
     padding: 0.45rem 0.55rem;
     border: 1px solid var(--border);
     border-radius: 8px;
+    min-width: 0;
+  }
+
+  .db-list li > div:first-child {
+    min-width: 0;
   }
 
   .db-name {
@@ -338,15 +343,18 @@
 
   .db-row {
     display: flex;
+    flex-wrap: wrap;
     gap: 0.75rem;
   }
 
   .grow {
-    flex: 1;
+    flex: 1 1 10rem;
+    min-width: 0;
   }
 
   .port {
     width: 7rem;
+    max-width: 100%;
   }
 
   .check-row {

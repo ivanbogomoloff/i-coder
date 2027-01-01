@@ -721,6 +721,7 @@
   }
 </script>
 
+<div class="settings-host">
 <div class="panel" bind:this={panelEl} use:melt={$tabsRoot}>
   <div class="settings-tabs" use:melt={$tabsList}>
     <button type="button" class="settings-tab" use:melt={$tabsTrigger('appearance')}>
@@ -1186,6 +1187,7 @@
     {/if}
   </div>
 </div>
+</div>
 
 <Dialog
   open={formOpen && !!editing}
@@ -1248,11 +1250,21 @@
     white-space: pre-wrap;
   }
 
+  .settings-host {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    container-type: inline-size;
+    container-name: settings-panel;
+  }
+
   .panel {
     padding: 1.25rem 1.5rem 2rem;
-    width: max-content;
-    min-width: 100%;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
     box-sizing: border-box;
+    overflow-wrap: anywhere;
   }
 
   .skill-folders textarea {
@@ -1359,6 +1371,7 @@
     flex-wrap: nowrap;
     gap: 1.25rem;
     align-items: flex-start;
+    min-width: 0;
   }
 
   .code-subnav {
@@ -1395,8 +1408,9 @@
   }
 
   .code-subpanel {
-    flex: 1 0 auto;
-    min-width: max-content;
+    flex: 1 1 auto;
+    min-width: 0;
+    max-width: 100%;
   }
 
   .check-row {
@@ -1468,6 +1482,11 @@
     border: 1px solid var(--border);
     border-radius: 10px;
     background: var(--bg);
+    min-width: 0;
+  }
+
+  .models li > div:first-child {
+    min-width: 0;
   }
 
   .models strong {
@@ -1499,5 +1518,39 @@
   .status {
     font-size: 0.85rem;
     color: var(--accent-hover);
+  }
+
+  @container settings-panel (max-width: 720px) {
+    .panel {
+      padding: 1rem 0.85rem 1.5rem;
+    }
+
+    .settings-tabs {
+      flex-wrap: wrap;
+    }
+
+    .code-tab {
+      flex-direction: column;
+      gap: 0.85rem;
+    }
+
+    .code-subnav {
+      flex-direction: row;
+      flex-wrap: wrap;
+      min-width: 0;
+      width: 100%;
+      border-right: none;
+      border-bottom: 1px solid var(--border);
+      padding-right: 0;
+      padding-bottom: 0.5rem;
+    }
+
+    .code-subnav-item {
+      white-space: normal;
+    }
+
+    .models li {
+      flex-wrap: wrap;
+    }
   }
 </style>

@@ -657,18 +657,15 @@
   {/if}
 
   {#if enabled}
-    <div class="auto-help">
-      <p class="hint">
-        JS: <code>currentDir</code>, <code>currentFile</code>, <code>currentSelectionText</code>,
-        <code>currentCaretLineText</code>, <code>currentClass</code>, <code>currentMethod</code>,
-        <code>files(path)</code>, <code>readFile</code>, <code>toast</code>, <code>openChat</code>. Shell:
-        <code>$CURRENT_DIR</code>, <code>$CURRENT_FILE</code>, <code>$CURRENT_SELECTION_TEXT</code>,
-        <code>$CURRENT_CARET_LINE_TEXT</code>, <code>$CURRENT_CLASS</code>,
-        <code>$CURRENT_METHOD</code>. {$t('settings.automation.help.tail')}<code>return 1</code>.
-      </p>
-    </div>
-
     <div class="auto-body">
+      {#snippet langHint()}
+        {#if desktop && lang === 'shell'}
+          {$t('settings.automation.shell.hint')}
+        {:else}
+          {$t('settings.automation.js.hint')}<code>1</code>{$t('settings.automation.js.hintEnd')}
+        {/if}
+      {/snippet}
+
       {#snippet scriptForm()}
         <div class="auto-form" bind:this={formEl}>
           <label class="field">
@@ -738,13 +735,7 @@
                 writingsuggestions="false"
                 oncontextmenu={onScriptContextMenu}
               ></textarea>
-              <span class="hint">
-                {#if desktop && lang === 'shell'}
-                  {$t('settings.automation.shell.hint')}
-                {:else}
-                  {$t('settings.automation.js.hint')}<code>1</code>{$t('settings.automation.js.hintEnd')}
-                {/if}
-              </span>
+              <span class="hint">{@render langHint()}</span>
             </label>
           {:else}
             <label class="field">
@@ -759,6 +750,7 @@
                 autocomplete="off"
                 writingsuggestions="false"
               />
+              <span class="hint">{@render langHint()}</span>
               <span class="hint">{projectDirHint}</span>
             </label>
           {/if}
@@ -1087,14 +1079,7 @@
     color: var(--fg-muted);
     font-size: 0.85rem;
     margin-top: 0.15rem;
-  }
-
-  .auto-help {
-    margin: 0 0 0.75rem;
-  }
-
-  .auto-help code {
-    font-size: 0.8em;
+    overflow-wrap: anywhere;
   }
 
   .auto-toolbar {
@@ -1198,6 +1183,7 @@
     padding: 0.75rem;
     border-top: 1px solid var(--border);
     background: var(--bg-elevated);
+    min-width: 0;
   }
 
   .auto-card.draft .auto-form {
@@ -1219,6 +1205,9 @@
     border: 1px solid var(--border);
     background: var(--bg);
     color: var(--fg);
+    min-width: 0;
+    width: 100%;
+    box-sizing: border-box;
   }
 
   .field textarea {
@@ -1237,9 +1226,19 @@
 
   .param-row {
     display: grid;
-    grid-template-columns: 1fr 1fr auto;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
     gap: 0.4rem;
     margin-bottom: 0.4rem;
+  }
+
+  @container settings-panel (max-width: 720px) {
+    .param-row {
+      grid-template-columns: minmax(0, 1fr) auto;
+    }
+
+    .param-row input:first-child {
+      grid-column: 1 / -1;
+    }
   }
 
   .form-actions {

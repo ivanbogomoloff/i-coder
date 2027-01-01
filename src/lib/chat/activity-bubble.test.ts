@@ -80,6 +80,14 @@ describe('commandOutput', () => {
     expect(commandOutput('Error (run_command): refused')).toBe('Error (run_command): refused');
   });
 
+  it('hides loop feedback that was stored as a command result', () => {
+    expect(
+      commandOutput(
+        'Error (poll_command): [SYSTEM WARNING: LOOP DETECTED] You called "poll_command npm install" with the same arguments 3 times in a row and got the same result.',
+      ),
+    ).toBe('');
+  });
+
   it('shows partial output and hides the host wait instruction while the command is running', () => {
     const xml = [
       '<tool_response>',

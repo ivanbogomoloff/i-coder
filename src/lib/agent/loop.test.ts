@@ -245,6 +245,34 @@ describe('historyToModelMessages', () => {
     ]);
   });
 
+  it('keeps loop refuse and warnings for the next model turn', () => {
+    messages.set([
+      { id: '1', role: 'user', content: 'install', createdAt: 1 },
+      { id: '2', role: 'assistant', content: '<poll_command/>', createdAt: 2 },
+      {
+        id: '3',
+        role: 'tool',
+        toolName: 'loop_refuse',
+        content: 'Error (poll_command): [SYSTEM WARNING: LOOP DETECTED] stop',
+        createdAt: 3,
+      },
+      {
+        id: '4',
+        role: 'tool',
+        toolName: 'loop_warn',
+        content: 'That call returned the same result again.',
+        createdAt: 4,
+      },
+    ] as ChatMessage[]);
+
+    expect(historyToModelMessages()).toEqual([
+      { role: 'user', content: 'install' },
+      { role: 'assistant', content: '<poll_command/>' },
+      { role: 'user', content: 'Error (poll_command): [SYSTEM WARNING: LOOP DETECTED] stop' },
+      { role: 'user', content: 'That call returned the same result again.' },
+    ]);
+  });
+
   it('replaces history before the latest context tag and keeps the reply after it', () => {
     messages.set([
       { id: '1', role: 'user', content: 'OLD', createdAt: 1 },
@@ -790,8 +818,10 @@ describe('agent run with done and code index preview', () => {
       formatLoopRefuse([{ toolName: 'read_file', path: 'a.js' }], false),
     );
     const tools = get(messages).filter((m) => m.role === 'tool' && m.toolName === 'read_file');
-    expect(tools.filter((m) => !m.content.startsWith('Error'))).toHaveLength(3);
-    expect(tools.filter((m) => m.content.startsWith('Error'))).toHaveLength(2);
+    expect(tools).toHaveLength(3);
+    expect(tools.every((m) => !m.content.startsWith('Error'))).toBe(true);
+    expect(get(messages).filter((m) => m.role === 'tool' && m.toolName === 'loop_warn').length).toBeGreaterThan(0);
+    expect(get(messages).filter((m) => m.role === 'tool' && m.toolName === 'loop_refuse')).toHaveLength(2);
     const errors = get(messages).filter((m) => m.role === 'error');
     expect(errors.at(-1)?.content).toContain('actions looped (2 of 2)');
   });
@@ -1034,9 +1064,11 @@ describe('runAgent in plan mode', () => {
     const lastUserMsg = secondCallMessages[secondCallMessages.length - 1];
     expect(lastUserMsg.content).toContain('The plan is incomplete (no <done />). Continue the checklist');
 
-    // Nudge must NOT be in the persistent chat messages store
+    // Continue nudge stays in history for copy, as internal loop feedback.
     const chatMsgs = get(messages);
-    expect(chatMsgs.some((m) => m.content.includes('plan is incomplete'))).toBe(false);
+    expect(
+      chatMsgs.some((m) => m.role === 'tool' && m.toolName === 'nudge' && m.content.includes('plan is incomplete')),
+    ).toBe(true);
 
     // Plan state must contain combined tasks from both steps
     const plan = get(planState);
@@ -1344,8 +1376,8 @@ describe('runAgent in plan mode', () => {
     expect(lastMsg.role).toBe('error');
     expect(lastMsg.errorStatus).toBe(502);
 
-    // Nudge should NOT be in messages store
-    expect(msgs.some((m) => m.role === 'tool' && m.toolName === 'nudge')).toBe(false);
+    // Nudge stays in history for copy, but it is loop feedback rather than a tool result.
+    expect(msgs.some((m) => m.role === 'tool' && m.toolName === 'nudge')).toBe(true);
   });
 
   it('executes a plan with the original user request, without assistant dumps or failed copies', async () => {
@@ -2953,7 +2985,11 @@ describe('running agent command wait', () => {
     stopSession(activeSessionId());
     await runPromise;
 
-    const tools = get(messages).filter((message) => message.role === 'tool');
+    const tools = get(messages).filter(
+      (message) =>
+        message.role === 'tool' &&
+        (message.toolName === 'run_command' || message.toolName === 'poll_command'),
+    );
     const last = tools.at(-1);
     expect(last?.content).toContain('<exit_code>130</exit_code>');
     expect(last?.content).toContain('Command cancelled by the user.');
@@ -2977,9 +3013,18 @@ describe('running agent command wait', () => {
     expect(mockStreamText.mock.calls.length).toBe(5);
     expect(pendingAgent.polls).toBe(3);
     const refused = get(messages).filter(
-      (msg) => msg.role === 'tool' && msg.toolName === 'poll_command' && msg.content.startsWith('Error'),
+      (msg) => msg.role === 'tool' && msg.toolName === 'loop_refuse',
     );
     expect(refused.length).toBeGreaterThan(0);
+    expect(
+      get(messages).some(
+        (msg) => msg.role === 'tool' && msg.toolName === 'poll_command' && msg.content.startsWith('Error'),
+      ),
+    ).toBe(false);
+    const lastPoll = [...get(messages)]
+      .reverse()
+      .find((msg) => msg.role === 'tool' && msg.toolName === 'poll_command');
+    expect(lastPoll?.content).toContain('<status>running</status>');
     const stop = get(messages).find((msg) => msg.role === 'error' && msg.stepLimit);
     expect(stop?.content).toContain('looped');
   });

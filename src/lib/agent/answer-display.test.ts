@@ -173,6 +173,31 @@ describe('buildAnswerDisplayItems', () => {
     );
   });
 
+  it('ignores loop refuse messages so they cannot replace a command result', () => {
+    const assistant = msg({
+      id: 'a1',
+      role: 'assistant',
+      content: '<run_command>npm install</run_command>',
+    });
+    const command = msg({
+      id: 't1',
+      role: 'tool',
+      toolName: 'run_command',
+      content: '<tool_response>\n  <status>running</status>\n  <stdout><![CDATA[ok]]></stdout>\n</tool_response>',
+    });
+    const refuse = msg({
+      id: 'r1',
+      role: 'tool',
+      toolName: 'loop_refuse',
+      content: 'Error (poll_command): [SYSTEM WARNING: LOOP DETECTED] stop',
+    });
+
+    const items = buildAnswerDisplayItems([assistant, command, refuse], segmentsFor);
+
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ kind: 'action', result: { id: 't1' } });
+  });
+
   it('leaves action without result when tool missing', () => {
     const assistant = msg({
       id: 'a1',

@@ -3,6 +3,11 @@ import { formatChatErrorCode, providerChatErrorShowsCode } from '../llm/client';
 import { formatAskAnswersForCopy } from '../chat/answer-options';
 import { hasDoneTag, parseDisplaySegments } from './display-segments';
 import { stripCodeIndexBlocks } from './code-index-block';
+import {
+  isAppliedCommandContent,
+  isLoopModelFeedback,
+  LOOP_FEEDBACK_TOOL_NAMES,
+} from './loop-feedback';
 
 /** Tool names that are agent loop feedback, not user-facing tool results. */
 export const INTERNAL_TOOL_NAMES = new Set([
@@ -10,6 +15,7 @@ export const INTERNAL_TOOL_NAMES = new Set([
   'plan_write_blocked',
   'plan_create_missing',
   'write_fail_recovery',
+  ...LOOP_FEEDBACK_TOOL_NAMES,
 ]);
 
 export type DisplayGroup =
@@ -20,12 +26,13 @@ export function isFinalAssistantMessage(m: ChatMessage): boolean {
   return m.role === 'assistant' && (!!m.final || hasDoneTag(m.content));
 }
 
-/** Last shell result in the turn is still `<status>running</status>`. */
+/** Last applied shell result in the turn is still `<status>running</status>`. */
 export function turnCommandStillRunning(turn: ChatMessage[]): boolean {
   for (let i = turn.length - 1; i >= 0; i--) {
     const message = turn[i];
     if (message.role !== 'tool') continue;
     if (message.toolName !== 'run_command' && message.toolName !== 'poll_command') continue;
+    if (!isAppliedCommandContent(message.content)) continue;
     return /<status>\s*running\s*<\/status>/i.test(message.content);
   }
   return false;
@@ -41,7 +48,9 @@ function turnHasFinalReply(turn: ChatMessage[]): boolean {
 }
 
 export function isInternalToolMessage(m: ChatMessage): boolean {
-  return m.role === 'tool' && !!m.toolName && INTERNAL_TOOL_NAMES.has(m.toolName);
+  if (m.role !== 'tool') return false;
+  if (m.toolName && INTERNAL_TOOL_NAMES.has(m.toolName)) return true;
+  return isLoopModelFeedback(m.content);
 }
 
 function turnHasActivity(turn: ChatMessage[]): boolean {

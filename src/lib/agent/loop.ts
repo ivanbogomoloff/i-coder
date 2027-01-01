@@ -153,6 +153,7 @@ import {
 } from './step-ledger';
 import { hasPlainTextReport } from './display-segments';
 import { isRetryableUserTurn } from './chat-groups';
+import { isAppliedCommandContent } from './loop-feedback';
 import { stripCodeIndexBlocks } from './code-index-block';
 import {
   extractPlanMarkdown,
@@ -1134,6 +1135,37 @@ function appendToolFeedback(
   return parts;
 }
 
+/** Persist a loop-to-model reply without treating it as an applied tool result. */
+function appendLoopFeedback(
+  sessionId: string,
+  toolName: 'nudge' | 'loop_refuse' | 'loop_warn' | 'loop_feedback',
+  content: string,
+  agentTurnId?: string,
+  path?: string,
+): void {
+  appendSessionMessage(sessionId, {
+    id: createId(),
+    role: 'tool',
+    content,
+    toolName,
+    ...(path ? { toolPath: path } : {}),
+    toolCallId: createId(),
+    ...(agentTurnId ? { agentTurnId } : {}),
+    createdAt: Date.now(),
+  });
+}
+
+function pushLoopFeedback(
+  sessionId: string,
+  feedbackParts: string[],
+  content: string,
+  agentTurnId: string | undefined,
+  toolName: 'loop_warn' | 'loop_feedback' = 'loop_feedback',
+): void {
+  feedbackParts.push(content);
+  appendLoopFeedback(sessionId, toolName, content, agentTurnId);
+}
+
 /** Tags that change project files. Their successful results list the changed files in terminal mode. */
 const TERMINAL_EDIT_TOOLS = new Set(['create_file', 'edit_file']);
 const CHANGED_FILES_CAP = 20;
@@ -1305,6 +1337,7 @@ function lastCommandResultStillRunning(sessionId: string): boolean {
     const message = messages[i];
     if (message.role !== 'tool') continue;
     if (message.toolName !== 'run_command' && message.toolName !== 'poll_command') continue;
+    if (!isAppliedCommandContent(message.content)) continue;
     return /<status>\s*running\s*<\/status>/i.test(message.content);
   }
   return false;
@@ -2028,6 +2061,10 @@ async function runAgentLoop(opts: {
     let reportNudgeUsed = false;
     let selfCorrections = 0;
     let pendingNudge: string | null = null;
+    const queueNudge = (text: string) => {
+      pendingNudge = text;
+      appendLoopFeedback(sessionId, 'nudge', text, agentTurnId);
+    };
     let isTrimmed = false;
     let balanceTrimNoticeShown = false;
     /** idle: may summarize; inflight: waiting for <context_tag>; failed: do not retry this run. */
@@ -2196,7 +2233,7 @@ async function runAgentLoop(opts: {
 
       if (step === stepLimit - 1 && !pendingNudge) {
         if (pendingAtStart) {
-          pendingNudge = ru ? COMMAND_RUNNING_POLL_RU : COMMAND_RUNNING_POLL_EN;
+          queueNudge(ru ? COMMAND_RUNNING_POLL_RU : COMMAND_RUNNING_POLL_EN);
         } else {
           const finishNudge =
             mode === 'ask'
@@ -2210,7 +2247,7 @@ async function runAgentLoop(opts: {
                 : ru
                   ? FINISH_NUDGE_AGENT_RU
                   : FINISH_NUDGE_AGENT_EN;
-          pendingNudge = finishNudge;
+          queueNudge(finishNudge);
         }
       }
 
@@ -2425,7 +2462,7 @@ async function runAgentLoop(opts: {
         hooks.onStreaming?.('');
         if (transportRetries < MAX_TRANSPORT_RETRIES) {
           transportRetries++;
-          pendingNudge = ru ? EMPTY_RESPONSE_NUDGE_RU : EMPTY_RESPONSE_NUDGE_EN;
+          queueNudge(ru ? EMPTY_RESPONSE_NUDGE_RU : EMPTY_RESPONSE_NUDGE_EN);
           spend('empty');
           continue;
         }
@@ -2620,7 +2657,7 @@ async function runAgentLoop(opts: {
       let stopForLock = false;
 
       if (finishReason === 'length') {
-        feedbackParts.push(ru ? LENGTH_NUDGE_RU : LENGTH_NUDGE_EN);
+        pushLoopFeedback(sessionId, feedbackParts, ru ? LENGTH_NUDGE_RU : LENGTH_NUDGE_EN, agentTurnId);
       }
 
       if (parsed.parseErrors.length) {
@@ -2724,7 +2761,7 @@ async function runAgentLoop(opts: {
             });
             if (!decision.ok) {
               if (decision.refuse) refusedModes.add(decision.refuse);
-              feedbackParts.push(decision.error);
+              pushLoopFeedback(sessionId, feedbackParts, decision.error, agentTurnId);
               switchModeError = true;
               break;
             }
@@ -2775,7 +2812,14 @@ async function runAgentLoop(opts: {
           publishRun(sessionId, { toolLine: null }, opts.signal);
         }
 
-        feedbackParts.push(...appendToolFeedback(sessionId, actionResults, agentTurnId));
+        if (loopRefused) {
+          for (const result of actionResults) {
+            appendLoopFeedback(sessionId, 'loop_refuse', result.content, agentTurnId, result.path);
+            feedbackParts.push(result.content);
+          }
+        } else {
+          feedbackParts.push(...appendToolFeedback(sessionId, actionResults, agentTurnId));
+        }
         if (runSignal()?.aborted) break;
         if (loopRefused) {
           if (loopRefuseAction(loopRefuseCount) === 'stop') {
@@ -2792,7 +2836,12 @@ async function runAgentLoop(opts: {
           }
         } else {
           for (const editMode of editedModes) {
-            feedbackParts.push(changedFilesLine(terminalChangedFiles(sessionId), ru, editMode));
+            pushLoopFeedback(
+              sessionId,
+              feedbackParts,
+              changedFilesLine(terminalChangedFiles(sessionId), ru, editMode),
+              agentTurnId,
+            );
           }
 
           if (
@@ -2804,7 +2853,7 @@ async function runAgentLoop(opts: {
                 a.toolName === 'search_code',
             )
           ) {
-            feedbackParts.push(planContinueLine(ru, mcpToolsOn));
+            pushLoopFeedback(sessionId, feedbackParts, planContinueLine(ru, mcpToolsOn), agentTurnId);
           }
 
           repetition = advanceRepetition(repetition, toolStepFingerprint(actionResults));
@@ -2828,9 +2877,23 @@ async function runAgentLoop(opts: {
             );
             break;
           }
-          if (repeated === 'warn') feedbackParts.push(ru ? LOOP_WARN_RU : LOOP_WARN_EN);
+          if (repeated === 'warn') {
+            pushLoopFeedback(
+              sessionId,
+              feedbackParts,
+              ru ? LOOP_WARN_RU : LOOP_WARN_EN,
+              agentTurnId,
+              'loop_warn',
+            );
+          }
           if (repeated === 'break') {
-            feedbackParts.push(formatLoopBreakWarning(actionResults, ru));
+            pushLoopFeedback(
+              sessionId,
+              feedbackParts,
+              formatLoopBreakWarning(actionResults, ru),
+              agentTurnId,
+              'loop_warn',
+            );
             blockedCallKey = toolCallKey(actionResults);
             loopRefuseCount = 0;
           }
@@ -2857,7 +2920,12 @@ async function runAgentLoop(opts: {
         !parsed.parseErrors.length &&
         isSuccessfulWriteOnlyStep(parsed.actions, actionResults)
       ) {
-        feedbackParts.push(ru ? WRITE_FINISH_NUDGE_RU : WRITE_FINISH_NUDGE_EN);
+        pushLoopFeedback(
+          sessionId,
+          feedbackParts,
+          ru ? WRITE_FINISH_NUDGE_RU : WRITE_FINISH_NUDGE_EN,
+          agentTurnId,
+        );
       }
 
       const noteModelStep = () =>
@@ -2877,7 +2945,7 @@ async function runAgentLoop(opts: {
           if (feedbackParts.length) {
             apiMessages = appendRunUser(apiMessages, feedbackParts.join('\n\n---\n\n'));
           }
-          pendingNudge = ru ? COMMAND_RUNNING_DONE_RU : COMMAND_RUNNING_DONE_EN;
+          queueNudge(ru ? COMMAND_RUNNING_DONE_RU : COMMAND_RUNNING_DONE_EN);
           noteModelStep();
           continue;
         }
@@ -2888,7 +2956,7 @@ async function runAgentLoop(opts: {
             if (feedbackParts.length) {
               apiMessages = appendRunUser(apiMessages, feedbackParts.join('\n\n---\n\n'));
             }
-            pendingNudge = ru ? NO_PLAN_NUDGE_RU : NO_PLAN_NUDGE_EN;
+            queueNudge(ru ? NO_PLAN_NUDGE_RU : NO_PLAN_NUDGE_EN);
             noteModelStep();
             continue;
           }
@@ -2951,7 +3019,7 @@ async function runAgentLoop(opts: {
         ) {
           reportNudgeUsed = true;
           if (step + 1 >= stepLimit) stepLimit += 1;
-          pendingNudge = ru ? REPORT_NUDGE_RU : REPORT_NUDGE_EN;
+          queueNudge(ru ? REPORT_NUDGE_RU : REPORT_NUDGE_EN);
           if (feedbackParts.length) {
             apiMessages = appendRunUser(apiMessages, feedbackParts.join('\n\n---\n\n'));
           }
@@ -3013,7 +3081,7 @@ async function runAgentLoop(opts: {
           if (planTasks.length > 0) {
             if (planTruncateRetries < MAX_PLAN_TRUNCATE_RETRIES) {
               planTruncateRetries++;
-              pendingNudge = ru ? PLAN_CONTINUE_NUDGE_RU : PLAN_CONTINUE_NUDGE_EN;
+              queueNudge(ru ? PLAN_CONTINUE_NUDGE_RU : PLAN_CONTINUE_NUDGE_EN);
               noteModelStep();
               continue;
             }
@@ -3026,7 +3094,7 @@ async function runAgentLoop(opts: {
 
           if (planNudgeRetries < MAX_PLAN_NUDGE_RETRIES) {
             planNudgeRetries++;
-            pendingNudge = ru ? NUDGE_PLAN_RU : NUDGE_PLAN_EN;
+            queueNudge(ru ? NUDGE_PLAN_RU : NUDGE_PLAN_EN);
             noteModelStep();
             continue;
           }
@@ -3036,14 +3104,15 @@ async function runAgentLoop(opts: {
         } else {
           if (agentNudgeRetries < nudgeLimit) {
             agentNudgeRetries++;
-            pendingNudge =
+            queueNudge(
               activeMode === 'terminal'
                 ? ru
                   ? NUDGE_TERMINAL_RU
                   : NUDGE_TERMINAL_EN
                 : ru
                   ? NUDGE_RU
-                  : NUDGE_EN;
+                  : NUDGE_EN,
+            );
             noteModelStep();
             continue;
           }

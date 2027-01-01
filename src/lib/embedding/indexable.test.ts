@@ -31,6 +31,28 @@ describe('indexable: preset heuristics', () => {
     expect(isIndexableFile('config/app.json', none)).toBe(false);
     expect(isIndexableFile('notes.txt', none)).toBe(false);
   });
+
+  it('rejects AI instruction files and their folders by default', () => {
+    expect(isIndexableFile('AGENTS.md', none)).toBe(false);
+    expect(isIndexableFile('src/AGENTS.md', none)).toBe(false);
+    expect(isIndexableFile('CLAUDE.md', none)).toBe(false);
+    expect(isIndexableFile('src/CONTEXT.md', none)).toBe(false);
+    expect(isIndexableFile('GEMINI.md', none)).toBe(false);
+    expect(isIndexableFile('.github/copilot-instructions.md', none)).toBe(false);
+    expect(isIndexableFile('.cursor/rules/x.md', none)).toBe(false);
+    expect(isIndexableFile('.agents/skills/foo/SKILL.md', none)).toBe(false);
+    expect(isIndexableFile('.github/skills/review/SKILL.md', none)).toBe(false);
+    expect(dirState('.cursor', none)).toEqual({ on: false, source: 'preset' });
+    expect(dirState('.github/skills', none)).toEqual({ on: false, source: 'preset' });
+    expect(mayHoldIndexable('.cursor', none)).toBe(false);
+    expect(mayHoldIndexable('.github/skills', none)).toBe(false);
+  });
+
+  it('still indexes ordinary markdown and GitHub workflows', () => {
+    expect(isIndexableFile('docs/readme.md', none)).toBe(true);
+    expect(isIndexableFile('.github/workflows/ci.yml', none)).toBe(true);
+    expect(isIndexableDir('.github', none)).toBe(true);
+  });
 });
 
 describe('indexable: user rules', () => {
@@ -53,6 +75,14 @@ describe('indexable: user rules', () => {
     expect(isIndexableFile('var/cache/keep/a.ts', rules)).toBe(true);
     expect(isIndexableFile('var/cache/other/a.ts', rules)).toBe(false);
     expect(mayHoldIndexable('var', rules)).toBe(true);
+  });
+
+  it('include on an AI folder indexes files inside it', () => {
+    const rules: DirRules = { '.cursor': { include: true } };
+    expect(isIndexableFile('.cursor/rules/x.md', rules)).toBe(true);
+    expect(isIndexableFile('.cursor/AGENTS.md', rules)).toBe(true);
+    expect(isIndexableFile('AGENTS.md', rules)).toBe(false);
+    expect(mayHoldIndexable('.cursor', rules)).toBe(true);
   });
 
   it('include false excludes the whole subtree, nearest explicit rule wins', () => {

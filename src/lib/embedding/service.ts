@@ -246,14 +246,19 @@ async function openProject(projectKey: string): Promise<void> {
   const rows = await listProjectChunks(projectKey);
   if (rows.length && rows.every((row) => typeof row.startLine === 'number')) {
     await adopt(rows[0].dimensions, rows);
+    await dropUnindexablePaths();
     return;
   }
   // Chunks saved before line ranges existed: drop them and rebuild with the new text format.
   if (rows.length) await clearAllChunks();
+  await dropUnindexablePaths();
   if (prefs.embedding !== 'yes') return;
   if (projectKey.startsWith('cloud:')) {
     const restored = await restoreCloud(projectKey.slice('cloud:'.length)).catch(() => false);
-    if (restored) return;
+    if (restored) {
+      await dropUnindexablePaths();
+      return;
+    }
   }
   void reindexProject();
 }
@@ -579,7 +584,9 @@ async function pinDefaultModels(): Promise<void> {
 
 /** Sends every pending file again: after open, when back online, or when models load. */
 export async function resumeEmbeddingQueue(): Promise<void> {
-  if (!activeKey || !queue.size || get(embeddingPrefs).embedding !== 'yes') return;
+  if (!activeKey || get(embeddingPrefs).embedding !== 'yes') return;
+  await dropUnindexablePaths();
+  if (!queue.size) return;
   const items: IndexItem[] = [...queue].map(([path, record]) => ({
     path,
     text: record.text,
@@ -587,6 +594,24 @@ export async function resumeEmbeddingQueue(): Promise<void> {
     knownDigest: fileHashes[path],
   }));
   await sendItems(items);
+}
+
+/** Drops queue records, hashes and chunks whose path is no longer allowed by the current preset or folder rules. */
+async function dropUnindexablePaths(): Promise<void> {
+  if (!activeKey) return;
+  const rules: DirRules = get(embeddingPrefs).dirs ?? {};
+  const paths = new Set<string>([
+    ...queue.keys(),
+    ...Object.keys(fileHashes),
+    ...[...live.values()].map((chunk) => chunk.path),
+  ]);
+  let dropped = false;
+  for (const path of paths) {
+    if (isIndexableFile(path, rules)) continue;
+    await removeEmbeddingPath(path);
+    dropped = true;
+  }
+  if (dropped) embeddingTotalStore.set(Object.keys(fileHashes).length);
 }
 
 async function handleIndexResult(result: WorkerIndexResult): Promise<void> {

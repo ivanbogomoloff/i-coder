@@ -13,8 +13,9 @@ fn is_loopback(host: &str) -> bool {
     host == "localhost" || host == "127.0.0.1" || host == "::1"
 }
 
-/// Оболочка IDE: свой протокол и dev-сервер на порту 5174. Чужой localhost остаётся доступен.
-fn is_ide_shell(url: &Url) -> bool {
+/// Оболочка IDE: свой протокол. Dev-сервер на 5174 — только пока IDE грузится с Vite.
+/// В установленной сборке чужой localhost на 5174 остаётся доступен.
+fn is_ide_shell(url: &Url, ide_dev: bool) -> bool {
     match url.scheme() {
         "tauri" | "asset" => true,
         "http" | "https" => {
@@ -24,21 +25,25 @@ fn is_ide_shell(url: &Url) -> bool {
             if host == "tauri.localhost" || host == "asset.localhost" {
                 return true;
             }
-            is_loopback(&host) && url.port() == Some(IDE_DEV_PORT)
+            ide_dev && is_loopback(&host) && url.port() == Some(IDE_DEV_PORT)
         }
         _ => false,
     }
 }
 
-/// http(s) для вкладки браузера. Callback-хост, оболочка IDE и прочие схемы не грузятся.
-pub fn allow_browser_navigation(url: &Url) -> bool {
+fn allow_browser_navigation_for(url: &Url, ide_dev: bool) -> bool {
     if host_of(url).as_deref() == Some(CALLBACK_HOST) {
         return false;
     }
-    if is_ide_shell(url) {
+    if is_ide_shell(url, ide_dev) {
         return false;
     }
     matches!(url.scheme(), "http" | "https") && url.host_str().is_some()
+}
+
+/// http(s) для вкладки браузера. Callback-хост, оболочка IDE и прочие схемы не грузятся.
+pub fn allow_browser_navigation(url: &Url) -> bool {
+    allow_browser_navigation_for(url, tauri::is_dev())
 }
 
 pub fn parse_http_url(raw: &str) -> Result<Url, String> {
@@ -70,7 +75,9 @@ pub fn allow_document(raw: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{allow_browser_navigation, allow_document, is_ide_shell};
+    use super::{
+        allow_browser_navigation, allow_browser_navigation_for, allow_document, is_ide_shell,
+    };
     use tauri::Url;
 
     fn url(raw: &str) -> Url {
@@ -82,19 +89,33 @@ mod tests {
         assert!(allow_browser_navigation(&url("https://example.com/docs")));
         assert!(allow_browser_navigation(&url("http://127.0.0.1:5173/")));
         assert!(allow_browser_navigation(&url("http://localhost:3000/app")));
+        assert!(allow_browser_navigation_for(
+            &url("http://localhost:5174/"),
+            false
+        ));
+        assert!(allow_browser_navigation_for(
+            &url("http://127.0.0.1:5174/"),
+            false
+        ));
+        assert!(allow_browser_navigation_for(
+            &url("http://[::1]:5174/"),
+            false
+        ));
     }
 
     #[test]
     fn blocks_ide_shell_callback_and_other_schemes() {
-        assert!(is_ide_shell(&url("http://localhost:5174/")));
-        assert!(is_ide_shell(&url("http://127.0.0.1:5174/index.html")));
-        assert!(is_ide_shell(&url("https://tauri.localhost/")));
-        assert!(is_ide_shell(&url("tauri://localhost/")));
-        assert!(is_ide_shell(&url("asset://localhost/x")));
+        assert!(!is_ide_shell(&url("http://localhost:5174/"), false));
+        assert!(!is_ide_shell(
+            &url("http://127.0.0.1:5174/index.html"),
+            false
+        ));
+        assert!(is_ide_shell(&url("http://localhost:5174/"), true));
+        assert!(is_ide_shell(&url("http://127.0.0.1:5174/index.html"), true));
+        assert!(is_ide_shell(&url("https://tauri.localhost/"), false));
+        assert!(is_ide_shell(&url("tauri://localhost/"), false));
+        assert!(is_ide_shell(&url("asset://localhost/x"), false));
         for raw in [
-            "http://localhost:5174/",
-            "http://127.0.0.1:5174/",
-            "http://[::1]:5174/",
             "https://tauri.localhost/",
             "http://asset.localhost/file",
             "tauri://localhost/",
@@ -106,6 +127,13 @@ mod tests {
         ] {
             assert!(!allow_browser_navigation(&url(raw)), "{raw}");
         }
+        for raw in [
+            "http://localhost:5174/",
+            "http://127.0.0.1:5174/",
+            "http://[::1]:5174/",
+        ] {
+            assert!(!allow_browser_navigation_for(&url(raw), true), "{raw}");
+        }
     }
 
     #[test]
@@ -113,7 +141,15 @@ mod tests {
         assert!(allow_document("about:blank"));
         assert!(allow_document("chrome-error://chromewebdata/"));
         assert!(allow_document("https://example.com/"));
-        assert!(!allow_document("http://127.0.0.1:5174/"));
+        assert_eq!(allow_document("http://127.0.0.1:5174/"), !tauri::is_dev());
+        assert!(allow_browser_navigation_for(
+            &url("http://127.0.0.1:5174/"),
+            false
+        ));
+        assert!(!allow_browser_navigation_for(
+            &url("http://127.0.0.1:5174/"),
+            true
+        ));
         assert!(!allow_document("file:///etc/passwd"));
         assert!(!allow_document("javascript:alert(1)"));
     }

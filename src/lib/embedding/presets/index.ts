@@ -1,3 +1,9 @@
+import {
+  denyFileNames as aiDenyFileNames,
+  denyFilePaths as aiDenyFilePaths,
+  denyPrefixes as aiDenyPrefixes,
+  denySegments as aiDeny,
+} from './ai';
 import { denySegments as goDeny } from './go';
 import { denySegments as phpDeny } from './php';
 import { denySegments as pythonDeny } from './python';
@@ -19,4 +25,14 @@ export const PRESET_DENY_SEGMENTS: ReadonlySet<string> = new Set([
   ...goDeny,
   ...pythonDeny,
   ...yamlDeny,
+  ...aiDeny,
 ]);
+
+/** Denied folder prefixes, for paths whose last segment is too generic to ban everywhere. */
+export const PRESET_DENY_PREFIXES: readonly string[] = [...aiDenyPrefixes];
+
+/** Instruction file names excluded unless an ancestor folder is explicitly included. */
+export const PRESET_DENY_FILE_NAMES: ReadonlySet<string> = new Set(aiDenyFileNames);
+
+/** Exact instruction file paths excluded unless an ancestor folder is explicitly included. */
+export const PRESET_DENY_FILE_PATHS: ReadonlySet<string> = new Set(aiDenyFilePaths);
