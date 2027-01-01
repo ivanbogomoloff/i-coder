@@ -9,6 +9,7 @@ import {
   extractContextTag,
   formatContextTag,
   injectCompactionInstruction,
+  replaceContextTag,
   inputTokenBudget,
   isCompactionThresholdReached,
   trimModelMessagesOldest,
@@ -166,6 +167,18 @@ describe('compaction message helpers', () => {
     expect(next[2].content).toContain('<context_tag>');
     expect(next[3]).toEqual({ role: 'user', content: 'task' });
     expect(buildCompactionInstructionPrompt(false)).toContain(COMPACTION_INSTRUCTION_MARKER);
+    expect(buildCompactionInstructionPrompt(true)).toContain('browser_type');
+    expect(buildCompactionInstructionPrompt(false)).toContain('filled or empty');
+  });
+
+  it('rewrites the stored summary and keeps the rest of the reply', () => {
+    const next = replaceContextTag(
+      '<context_tag>\nold\n</context_tag>\n<thought>go</thought>',
+      'new summary',
+    );
+    expect(next).toContain('<context_tag>\nnew summary\n</context_tag>');
+    expect(next).toContain('<thought>go</thought>');
+    expect(next).not.toContain('old');
   });
 
   it('keeps the summary and the latest messages, dropping the instruction', () => {

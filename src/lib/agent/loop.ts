@@ -72,6 +72,7 @@ import {
   extractContextTag,
   formatContextTag,
   injectCompactionInstruction,
+  replaceContextTag,
   inputTokenBudget,
   isCompactionThresholdReached,
   MAX_INPUT_TOKENS_PER_REQUEST,
@@ -96,6 +97,7 @@ import {
   stripStackHints,
 } from './stack-hints';
 import { openBrowserTab } from '../browser/tab';
+import { appendBrowserChainToSummary } from './browser-tools';
 import { ensureMcpCatalog } from '../mcp/client';
 import { mcpCatalogText } from '../mcp/prompt';
 // Маскирование временно отключено: оно осложняет агентский кодинг на слабых моделях.
@@ -2488,7 +2490,9 @@ async function runAgentLoop(opts: {
         const extracted = extractContextTag(fullResponse);
         if (extracted) {
           compactedThisStep = true;
-          apiMessages = compactModelMessages(apiMessages, extracted.summary);
+          const summary = appendBrowserChainToSummary(extracted.summary, apiMessages, ru);
+          fullResponse = replaceContextTag(fullResponse, summary);
+          apiMessages = compactModelMessages(apiMessages, summary);
           const contextWindow = resolveContextWindow(model);
           compactionState = isCompactionThresholdReached(
             estimateInputTokens(apiMessages, system),

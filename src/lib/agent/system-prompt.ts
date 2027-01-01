@@ -475,8 +475,8 @@ Exactly one browser tag per reply. Do not mix a browser tag with file tags in th
 <browser_key key="Enter"/>
 <browser_scroll dy="400"/>
 - browser_navigate opens http or https in the embedded tab. The IDE shell itself cannot be opened.
-- browser_snapshot returns numbered interactive elements (id, tag, name, placeholder, position) and recent console, uncaught, and failed network logs. The numbers are drawn on the preview in the browser tab for the user.
-- browser_click and browser_type use the id from that snapshot. browser_type sets the field value and dispatches input and change.
+- browser_snapshot returns numbered interactive elements (id, tag, name, placeholder, current field value or empty/filled, position) and recent console, uncaught, and failed network logs. The numbers are drawn on the preview in the browser tab for the user. Password fields show filled or empty, never the secret.
+- browser_click and browser_type use the id from that snapshot. browser_type sets the field value and dispatches input and change. The result repeats the field value, or filled/empty for a password. If the field already has the needed value, do not type it again: click the next control or snapshot.
 - browser_key is one of Enter, Tab, Escape, Backspace, ArrowUp, ArrowDown, ArrowLeft, ArrowRight. Use it for Enter and Tab. browser_scroll dy is pixels, negative scrolls up.
 - If the snapshot logs contain errors, fix the project in a file turn, then snapshot the page again.
 - Do not emit another browser_snapshot until a later action has changed the page: browser_navigate, browser_click, browser_type, browser_key, browser_scroll, or a file edit. If the snapshot has no console error and no element you need, read or edit the project, or report the problem. Do not snapshot again hoping the same page will look different.

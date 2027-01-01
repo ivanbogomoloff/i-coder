@@ -9,6 +9,9 @@ pub struct Draft {
     pub name: Option<String>,
     pub placeholder: Option<String>,
     pub input_type: Option<String>,
+    pub value: Option<String>,
+    pub filled: bool,
+    pub secret: bool,
     pub backend_id: Option<i64>,
 }
 
@@ -33,12 +36,27 @@ pub fn interactive_nodes(tree: &Value) -> Vec<Draft> {
         };
         let name = ax_string(node, "name").and_then(|text| nonempty(&text));
         let placeholder = property(node, "placeholder").and_then(|text| nonempty(&text));
+        let secret = property_true(node, "protected") || input_type == Some("password");
+        let raw_value = ax_string(node, "value").unwrap_or_default();
+        let filled = !raw_value.is_empty();
+        let value = if secret {
+            None
+        } else {
+            nonempty(&raw_value)
+        };
         out.push(Draft {
             tag: tag.to_string(),
             role,
             name,
             placeholder,
-            input_type: input_type.map(str::to_string),
+            input_type: if secret {
+                Some("password".to_string())
+            } else {
+                input_type.map(str::to_string)
+            },
+            value,
+            filled,
+            secret,
             backend_id: node.get("backendDOMNodeId").and_then(|v| v.as_i64()),
         });
         if out.len() >= MAX_ELEMENTS {
@@ -96,6 +114,33 @@ fn property(node: &Value, name: &str) -> Option<String> {
         }
     }
     None
+}
+
+fn ax_bool(node: &Value, field: &str) -> Option<bool> {
+    let value = node.get(field)?;
+    if let Some(flag) = value.as_bool() {
+        return Some(flag);
+    }
+    value.get("value").and_then(|inner| inner.as_bool())
+}
+
+fn property_true(node: &Value, name: &str) -> bool {
+    let Some(props) = node.get("properties").and_then(|v| v.as_array()) else {
+        return false;
+    };
+    for prop in props {
+        if prop.get("name").and_then(|v| v.as_str()) == Some(name) {
+            return ax_bool(prop, "value").unwrap_or(false);
+        }
+    }
+    false
+}
+
+pub fn field_like(draft: &Draft) -> bool {
+    matches!(
+        draft.role.as_str(),
+        "textbox" | "searchbox" | "combobox" | "spinbutton" | "slider"
+    ) || draft.tag == "input"
 }
 
 const PAGE_SUMMARY_JS: &str = r#"(() => {
@@ -273,12 +318,22 @@ mod tests {
                     "backendDOMNodeId": 8,
                     "properties": [
                         {"name": "placeholder", "value": {"value": "you@example.com"}}
+                    ],
+                    "value": {"value": "admin"}
+                },
+                {
+                    "role": {"value": "textbox"},
+                    "name": {"value": "Password"},
+                    "backendDOMNodeId": 9,
+                    "value": {"value": "secret"},
+                    "properties": [
+                        {"name": "protected", "value": {"type": "boolean", "value": true}}
                     ]
                 }
             ]
         });
         let nodes = interactive_nodes(&tree);
-        assert_eq!(nodes.len(), 2);
+        assert_eq!(nodes.len(), 3);
         assert_eq!(nodes[0].tag, "button");
         assert_eq!(nodes[0].role, "button");
         assert_eq!(nodes[0].name.as_deref(), Some("OK"));
@@ -286,6 +341,13 @@ mod tests {
         assert_eq!(nodes[1].tag, "input");
         assert_eq!(nodes[1].placeholder.as_deref(), Some("you@example.com"));
         assert_eq!(nodes[1].name.as_deref(), Some("Email"));
+        assert_eq!(nodes[1].value.as_deref(), Some("admin"));
+        assert!(nodes[1].filled);
+        assert!(!nodes[1].secret);
+        assert_eq!(nodes[2].input_type.as_deref(), Some("password"));
+        assert!(nodes[2].secret);
+        assert!(nodes[2].filled);
+        assert_eq!(nodes[2].value, None);
     }
 
     #[test]

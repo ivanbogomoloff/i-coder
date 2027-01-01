@@ -144,19 +144,25 @@ export function buildCompactionInstructionPrompt(ru: boolean): string {
   if (ru) {
     return `${COMPACTION_INSTRUCTION_MARKER}
 Контекст диалога близок к лимиту окна. Перед ответом на задачу пользователя кратко суммаризируй историю общения так, чтобы по этой выжимке можно было продолжить работу.
-Включи: цель пользователя, принятые решения, затронутые файлы и пути, текущий статус и незавершённые шаги.
+Включи: цель пользователя, принятые решения, затронутые файлы и пути, текущий статус и незавершённые шаги. Если шла проверка во встроенном браузере, сохрани последние успешные browser_navigate, browser_snapshot, browser_type, browser_click и текущие значения полей; пароль не записывай, только filled или empty.
 Помести только выжимку в тег <context_tag>...</context_tag> в начале ответа.
 Сразу после тега ответь на задачу пользователя обычным протоколом этого режима. Не повторяй выжимку в тексте ответа.`;
   }
   return `${COMPACTION_INSTRUCTION_MARKER}
 The dialogue is close to the context window. Before answering the user's task, briefly summarize the conversation so the summary can replace the older history.
-Include: the user's goal, decisions already made, files and paths involved, current status, and unfinished steps.
+Include: the user's goal, decisions already made, files and paths involved, current status, and unfinished steps. If the embedded browser was in use, keep the latest successful browser_navigate, browser_snapshot, browser_type, browser_click, and current field values; never write a password, only filled or empty.
 Put only that summary in a <context_tag>...</context_tag> at the start of your reply.
 Immediately after the tag, answer the user's task with this mode's normal protocol. Do not repeat the summary in the reply text.`;
 }
 
 export function formatContextTag(summary: string): string {
   return `<context_tag>\n${summary.trim()}\n</context_tag>`;
+}
+
+/** Replace the stored summary so later turns keep client-side facts such as the browser chain. */
+export function replaceContextTag(content: string, summary: string): string {
+  if (!extractContextTag(content)) return content;
+  return content.replace(contextTagPattern(), formatContextTag(summary));
 }
 
 /** Pull the latest <context_tag> out of a model reply. Null when the tag is missing or empty. */

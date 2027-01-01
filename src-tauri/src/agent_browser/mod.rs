@@ -16,7 +16,10 @@ use tauri::{AppHandle, Emitter};
 use cdp::{take_logs, Cdp, Shared, SocketTasks};
 use launch::{cancelled, clear_cancel, emit_progress, shutdown_chrome};
 use policy::allow_document;
-use snapshot::{interactive_nodes, page_summary_expression, parse_page_summary, quad_rect, Draft, PageSummary};
+use snapshot::{
+    field_like, interactive_nodes, page_summary_expression, parse_page_summary, quad_rect, Draft,
+    PageSummary,
+};
 
 const TYPE_JS: &str = r#"function(text){
   try {
@@ -28,7 +31,32 @@ const TYPE_JS: &str = r#"function(text){
     else this.textContent = text;
     this.dispatchEvent(new InputEvent("input", {bubbles:true, data:text, inputType:"insertText"}));
     this.dispatchEvent(new Event("change", {bubbles:true}));
-    return {ok:true};
+    const type = String(this.type || "").toLowerCase();
+    const secret = type === "password";
+    const raw = ("value" in this) ? String(this.value || "") : String(this.textContent || "");
+    const state = {ok:true, inputType: secret ? "password" : type, filled: raw.length > 0, secret: secret};
+    if (!secret) state.value = raw.slice(0, 80);
+    return state;
+  } catch (e) {
+    return {ok:false, error:String(e && e.message || e)};
+  }
+}"#;
+
+const FIELD_STATE_JS: &str = r#"function(){
+  try {
+    const tag = String(this.tagName || "").toLowerCase();
+    if (tag !== "input" && tag !== "textarea" && tag !== "select" && !this.isContentEditable) {
+      return {ok:false};
+    }
+    const type = String(this.type || "").toLowerCase();
+    const secret = type === "password";
+    let raw = "";
+    if (type === "checkbox" || type === "radio") raw = this.checked ? "checked" : "";
+    else if ("value" in this) raw = String(this.value || "");
+    else raw = String(this.textContent || "");
+    const state = {ok:true, inputType: secret ? "password" : (type || tag), filled: raw.length > 0, secret: secret};
+    if (!secret) state.value = raw.slice(0, 80);
+    return state;
   } catch (e) {
     return {ok:false, error:String(e && e.message || e)};
   }
@@ -686,7 +714,13 @@ pub async fn browser_snapshot(app: AppHandle, session: String) -> Result<String,
             marks.push(json!({ "id": id, "x": x.round() as i64, "y": y.round() as i64 }));
         }
         tracked.push(tracked_from(id, draft, rect));
-        elements.push(element_json(id, draft, rect));
+        let mut draft = draft.clone();
+        if field_like(&draft) {
+            if let Some(state) = read_field_state(&cdp, draft.backend_id).await {
+                apply_field_state(&mut draft, &state);
+            }
+        }
+        elements.push(element_json(id, &draft, rect));
     }
     {
         let mut guard = engine().lock().await;
@@ -782,7 +816,7 @@ pub async fn browser_click(session: String, id: u32) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn browser_type(session: String, id: u32, text: String) -> Result<(), String> {
+pub async fn browser_type(session: String, id: u32, text: String) -> Result<String, String> {
     if text.chars().count() > 20_000 {
         return Err("слишком длинный текст".into());
     }
@@ -823,6 +857,7 @@ pub async fn browser_type(session: String, id: u32, text: String) -> Result<(), 
                 "objectId": object_id,
                 "functionDeclaration": TYPE_JS,
                 "arguments": [{ "value": text }],
+                "returnByValue": true,
             }),
         )
         .await?;
@@ -833,7 +868,7 @@ pub async fn browser_type(session: String, id: u32, text: String) -> Result<(), 
     if value
         .and_then(|item| item.get("ok"))
         .and_then(|item| item.as_bool())
-        == Some(false)
+        != Some(true)
     {
         let message = value
             .and_then(|item| item.get("error"))
@@ -841,7 +876,7 @@ pub async fn browser_type(session: String, id: u32, text: String) -> Result<(), 
             .unwrap_or("не удалось ввести текст");
         return Err(message.to_string());
     }
-    Ok(())
+    Ok(sanitize_field_state(value.cloned().unwrap_or(Value::Null)).to_string())
 }
 
 #[tauri::command]
@@ -968,6 +1003,72 @@ fn tracked_from(id: u32, draft: &Draft, rect: Option<(f64, f64, f64, f64)>) -> T
     }
 }
 
+async fn read_field_state(cdp: &Cdp, backend_id: Option<i64>) -> Option<Value> {
+    let backend = backend_id?;
+    let resolved = cdp
+        .call("DOM.resolveNode", json!({ "backendNodeId": backend }))
+        .await
+        .ok()?;
+    let object_id = resolved
+        .get("object")
+        .and_then(|item| item.get("objectId"))
+        .and_then(|item| item.as_str())?;
+    let result = cdp
+        .call(
+            "Runtime.callFunctionOn",
+            json!({
+                "objectId": object_id,
+                "functionDeclaration": FIELD_STATE_JS,
+                "returnByValue": true,
+            }),
+        )
+        .await
+        .ok()?;
+    if result.get("exceptionDetails").is_some() {
+        return None;
+    }
+    let value = result.get("result").and_then(|item| item.get("value"))?;
+    if value.get("ok").and_then(|item| item.as_bool()) != Some(true) {
+        return None;
+    }
+    Some(sanitize_field_state(value.clone()))
+}
+
+fn sanitize_field_state(mut value: Value) -> Value {
+    let secret = value.get("secret").and_then(|item| item.as_bool()) == Some(true)
+        || value.get("inputType").and_then(|item| item.as_str()) == Some("password");
+    if secret {
+        if let Some(obj) = value.as_object_mut() {
+            obj.remove("value");
+            obj.insert("secret".into(), json!(true));
+            obj.insert("inputType".into(), json!("password"));
+        }
+    }
+    value
+}
+
+fn apply_field_state(draft: &mut Draft, state: &Value) {
+    if let Some(input_type) = state.get("inputType").and_then(|item| item.as_str()) {
+        if !input_type.is_empty() {
+            draft.input_type = Some(input_type.to_string());
+        }
+    }
+    draft.secret = state.get("secret").and_then(|item| item.as_bool()) == Some(true)
+        || draft.input_type.as_deref() == Some("password");
+    draft.filled = state.get("filled").and_then(|item| item.as_bool()) == Some(true);
+    if draft.secret {
+        draft.value = None;
+        draft.input_type = Some("password".to_string());
+        return;
+    }
+    draft.value = state
+        .get("value")
+        .and_then(|item| item.as_str())
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(|text| text.chars().take(80).collect());
+}
+
 fn element_json(id: u32, draft: &Draft, rect: Option<(f64, f64, f64, f64)>) -> Value {
     let mut element = json!({
         "id": id,
@@ -982,6 +1083,14 @@ fn element_json(id: u32, draft: &Draft, rect: Option<(f64, f64, f64, f64)>) -> V
     }
     if let Some(input_type) = &draft.input_type {
         element["inputType"] = json!(input_type);
+    }
+    if field_like(draft) {
+        element["filled"] = json!(draft.filled);
+        if draft.secret {
+            element["secret"] = json!(true);
+        } else if let Some(value) = &draft.value {
+            element["value"] = json!(value);
+        }
     }
     if let Some((x, y, w, h)) = rect {
         element["rect"] = json!([
