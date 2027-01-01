@@ -2,6 +2,7 @@ import { Language, LanguageSupport, type Extension } from '@codemirror/language'
 import { classHighlighter, highlightTree, tagHighlighter, tags } from '@lezer/highlight';
 import { Marked, marked, type Tokens } from 'marked';
 import { langForFence } from './editor/languages';
+import { cachedMarkdownHtml } from './markdown-cache';
 import { mermaidBlockHtml } from './plan/mermaid';
 
 /** Render a single-line / inline markdown fragment (no wrapping block tags). */
@@ -105,5 +106,7 @@ previewMarked.use({
 
 /** Preview markdown. Mermaid fences stay `<pre class="mermaid">`; other fences are highlighted. */
 export function renderMarkdown(text: string): string {
-  return String(previewMarked.parse(text, { async: false, gfm: true }));
+  return cachedMarkdownHtml('preview', text, () =>
+    String(previewMarked.parse(text, { async: false, gfm: true })),
+  );
 }

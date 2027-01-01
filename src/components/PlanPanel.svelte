@@ -40,6 +40,7 @@
   import { chatSessions, sessionRuns, writeSessionModel } from '../lib/stores/chat-sessions';
   import { stopSession, runPlanExecution, continuePlanExecution } from '../lib/agent/loop';
   import { renderMarkdown } from '../lib/markdown';
+  import { reuseRenderedHtml } from '../lib/markdown-cache';
   import { enhanceExistingFilePaths } from '../lib/chat/file-citations';
   import { renderMermaidIn } from '../lib/plan/mermaid';
   import { isLightEditorTheme, normalizeEditorTheme, themeExtension } from '../lib/editor/themes';
@@ -85,7 +86,12 @@
     previewHtml = markdown.trim() ? renderMarkdown(planMarkdownForView(markdown)) : '';
     return previewHtml;
   }
-  const planHtml = $derived(sourceMode ? previewHtml : previewHtmlFor(plan?.markdown ?? ''));
+  const nextPlanHtml = $derived(sourceMode ? previewHtml : previewHtmlFor(plan?.markdown ?? ''));
+  let paintedPlanHtml = $state('');
+  const planHtml = $derived(reuseRenderedHtml(paintedPlanHtml, nextPlanHtml));
+  $effect.pre(() => {
+    paintedPlanHtml = planHtml;
+  });
   let menuOpen = $state(false);
   let menuX = $state(0);
   let menuY = $state(0);

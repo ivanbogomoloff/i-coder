@@ -115,6 +115,7 @@ import {
   consumeAssistantStream,
   createStreamStep,
 } from './consume-assistant-stream';
+import { createStreamPainter } from './stream-paint';
 import {
   actionPathLabel,
   executeXmlActions,
@@ -1034,7 +1035,6 @@ function writeFailurePaths(failures: { path?: string; content: string }[]): stri
 
 const STEP_DELAY_MS = 500;
 const PLAN_EXPLORE_DELAY_MS = 1000;
-const STREAM_UI_MS = 300;
 
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -2331,11 +2331,11 @@ async function runAgentLoop(opts: {
       const stepStartedAt = Date.now();
 
       let streamError: unknown;
-      let streamPaintAt = 0;
-      const paintStream = (full: string, force = false) => {
-        if (mode === 'plan' && !force && Date.now() - streamPaintAt < STREAM_UI_MS) return;
-        streamPaintAt = Date.now();
-        hooks.onStreaming?.(full);
+      const streamPainter = createStreamPainter((full) => hooks.onStreaming?.(full));
+      const paintStream = (full: string, force = false) => streamPainter.paint(full, force);
+      const clearStreaming = () => {
+        streamPainter.cancel();
+        hooks.onStreaming?.('');
       };
       const stepCtl = createStreamStep(signal);
       const result = streamText({
@@ -2372,7 +2372,7 @@ async function runAgentLoop(opts: {
           shouldStop: (full) => hallucinatedToolMarkupIndex(full) >= 0,
         });
         fullResponse = cutHallucinatedToolMarkup(rewriteDsmlCalls(consumed.text));
-        if (mode === 'plan' && fullResponse && !stepCtl.signal.aborted) paintStream(fullResponse, true);
+        if (fullResponse && !stepCtl.signal.aborted) paintStream(fullResponse, true);
         userAbortedStream = consumed.userAborted;
         const stoppedEarly = stepCtl.signal.aborted && !signal.aborted;
         // Do not wait on provider metadata after Stop or an early cut — finishReason may hang.
@@ -2382,6 +2382,7 @@ async function runAgentLoop(opts: {
       } catch (e) {
         streamError ??= e;
       } finally {
+        streamPainter.cancel();
         stepCtl.dispose();
         hooks.onPhase?.(null);
       }
@@ -2407,7 +2408,7 @@ async function runAgentLoop(opts: {
             createdAt: Date.now(),
           });
         }
-        hooks.onStreaming?.('');
+        clearStreaming();
         break;
       }
 
@@ -2424,7 +2425,7 @@ async function runAgentLoop(opts: {
             transportRetries < MAX_TRANSPORT_RETRIES
           ) {
             transportRetries++;
-            hooks.onStreaming?.('');
+            clearStreaming();
             step -= 1;
             continue;
           }
@@ -2459,7 +2460,7 @@ async function runAgentLoop(opts: {
       const isTransportFailure = !fullResponse.trim();
 
       if (isTransportFailure) {
-        hooks.onStreaming?.('');
+        clearStreaming();
         if (transportRetries < MAX_TRANSPORT_RETRIES) {
           transportRetries++;
           queueNudge(ru ? EMPTY_RESPONSE_NUDGE_RU : EMPTY_RESPONSE_NUDGE_EN);
@@ -2502,7 +2503,7 @@ async function runAgentLoop(opts: {
 
       if (mode === 'ask') {
         if (finishReason === 'length') {
-          hooks.onStreaming?.('');
+          clearStreaming();
           appendChatError(
             sessionId,
             new LlmHttpError(
@@ -2536,7 +2537,7 @@ async function runAgentLoop(opts: {
           ...(stepCompletion > 0 ? { completionTokens: stepCompletion } : {}),
           createdAt: Date.now(),
         });
-        hooks.onStreaming?.('');
+        clearStreaming();
         if (!hasRead) {
           finishedWithDone = true;
           break;
@@ -2642,7 +2643,7 @@ async function runAgentLoop(opts: {
         ...(stepCompletion > 0 ? { completionTokens: stepCompletion } : {}),
         createdAt: Date.now(),
       });
-      hooks.onStreaming?.('');
+      clearStreaming();
 
       apiMessages = [...apiMessages, { role: 'assistant', content: fullResponse }];
 

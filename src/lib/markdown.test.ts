@@ -1,7 +1,15 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { renderMarkdown } from './markdown';
+import { clearMarkdownHtmlCache } from './markdown-cache';
 
 describe('renderMarkdown', () => {
+  afterEach(() => clearMarkdownHtmlCache());
+
+  it('returns the cached HTML for the same source', () => {
+    const source = 'Use `const x = 1` here.\n';
+    expect(renderMarkdown(source)).toBe(renderMarkdown(source));
+  });
+
   it('keeps mermaid fences escaped and unhighlighted', () => {
     const html = renderMarkdown('```mermaid\ngraph TD\n  A["a < b"] --> B\n```\n');
     expect(html).toContain('data-md-mermaid-zoom');

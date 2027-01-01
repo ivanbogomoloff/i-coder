@@ -13,7 +13,8 @@ import {
 import { getWorkspace, refreshTreeDir, withFileBusy } from '../fs/store';
 import { parentDirOf } from '../fs/tree-patch';
 import { linkifyFileCitationsHtml } from './file-citations';
-import { tr } from '../i18n';
+import { locale, tr } from '../i18n';
+import { cachedMarkdownHtml } from '../markdown-cache';
 
 const CM_HOST_CLASS = 'chat-code-cm';
 const ENHANCED_ATTR = 'data-chat-code-enhanced';
@@ -68,14 +69,22 @@ const chatRenderer = createChatCodeRenderer();
 
 /** Parse assistant markdown with collapsible fenced code blocks. */
 export function renderChatMarkdown(text: string): string {
-  const html = String(
-    marked.parse(text, {
-      async: false,
-      gfm: true,
-      renderer: chatRenderer,
-    }),
+  const lang = get(locale);
+  return cachedMarkdownHtml(
+    'chat',
+    text,
+    () => {
+      const html = String(
+        marked.parse(text, {
+          async: false,
+          gfm: true,
+          renderer: chatRenderer,
+        }),
+      );
+      return linkifyFileCitationsHtml(html);
+    },
+    lang,
   );
-  return linkifyFileCitationsHtml(html);
 }
 
 export type EnhanceCodeBlocksHooks = {

@@ -11,7 +11,8 @@
   import { splitAskAnswers } from '../lib/chat/answer-options';
   import { getWorkspace } from '../lib/fs/store';
   import { emitToast } from '../lib/toast';
-  import { t } from '../lib/i18n';
+  import { locale, t } from '../lib/i18n';
+  import { reuseRenderedHtml } from '../lib/markdown-cache';
   import type { UserMessagePart } from '../lib/types';
 
   let {
@@ -39,7 +40,15 @@
   const answerSplit = $derived(
     role === 'assistant' && onPickAnswer ? splitAskAnswers(text) : { body: text, options: [] as string[] },
   );
-  const htmlContent = $derived(role === 'assistant' ? renderChatMarkdown(answerSplit.body) : '');
+  const nextHtml = $derived.by(() => {
+    void $locale;
+    return role === 'assistant' ? renderChatMarkdown(answerSplit.body) : '';
+  });
+  let paintedHtml = $state('');
+  const htmlContent = $derived(reuseRenderedHtml(paintedHtml, nextHtml));
+  $effect.pre(() => {
+    paintedHtml = htmlContent;
+  });
   const hasParts = $derived(!!parts?.length);
   const lightTheme = $derived(isLightIdeTheme(normalizeIdeTheme($ui.ideTheme)));
   const editorThemeId = $derived(normalizeEditorTheme($ui.editorTheme));

@@ -4,6 +4,10 @@
   import { ChevronDown, ChevronUp, X } from 'lucide-svelte';
   import { applyFindMarks, clearFindMarks, collectFindText, findTextRanges } from '../lib/dom-find';
   import { renderMarkdown } from '../lib/markdown';
+  import {
+    MARKDOWN_PREVIEW_DEBOUNCE_MS,
+    reuseRenderedHtml,
+  } from '../lib/markdown-cache';
   import { renderMermaidIn } from '../lib/plan/mermaid';
   import { ui } from '../lib/stores/app';
   import { isLightEditorTheme, normalizeEditorTheme } from '../lib/editor/themes';
@@ -21,7 +25,27 @@
     scale?: number;
   } = $props();
 
-  const htmlContent = $derived(kind === 'markdown' ? renderMarkdown(content) : '');
+  let previewSource = $state<string | null>(null);
+  $effect(() => {
+    const src = content;
+    if (previewSource === null || kind !== 'markdown') {
+      previewSource = src;
+      return;
+    }
+    if (src === previewSource) return;
+    const timer = window.setTimeout(() => {
+      previewSource = src;
+    }, MARKDOWN_PREVIEW_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  });
+  const nextHtml = $derived(
+    kind === 'markdown' ? renderMarkdown(previewSource ?? content) : '',
+  );
+  let paintedHtml = $state('');
+  const htmlContent = $derived(reuseRenderedHtml(paintedHtml, nextHtml));
+  $effect.pre(() => {
+    paintedHtml = htmlContent;
+  });
   const lightTheme = $derived(isLightEditorTheme(normalizeEditorTheme($ui.editorTheme)));
   let previewRoot: HTMLDivElement | undefined = $state();
   let bodyEl: HTMLDivElement | undefined = $state();
